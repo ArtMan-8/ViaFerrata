@@ -125,7 +125,6 @@ async function checkPackageContents(json: string) {
     "templates/intent.md",
     "templates/spec.md",
     "templates/plan.md",
-    "templates/journal.md",
     "templates/srs.md",
     "templates/research.md",
     "templates/adr.md",

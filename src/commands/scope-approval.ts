@@ -1,0 +1,130 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import { Document, isAlias, isMap } from "yaml";
+
+import { CommandError, errorCode, errorMessage, isFileError } from "../diagnostics.ts";
+import { applyEdit, readTarget, unchanged } from "../file-edit.ts";
+import { checkPath } from "../filesystem.ts";
+import { changeInputPath, parseChangeInput } from "./change-input.ts";
+import { baseConfig, gitHead, verifyBase } from "./scope.git.ts";
+
+export function readScopeCheck(data: unknown, file: string) {
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("base" in data) ||
+    typeof data.base !== "string" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(data.base)
+  ) {
+    throw new CommandError(
+      "E_FIELD",
+      "Укажите полный SHA исходного коммита в scope_check.base.",
+      file,
+    );
+  }
+
+  return { base: data.base, digest: "digest" in data ? data.digest : undefined };
+}
+
+function sha256(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+export async function recordApproval(
+  root: string,
+  change: string,
+  digest: string,
+  completion: string,
+  verifySpec: () => Promise<void>,
+) {
+  const file = changeInputPath(root, change, "approval");
+  try {
+    await checkPath(file);
+    const before = await readTarget(file, fs);
+    let base: string;
+    async function verifyInputs() {
+      const current = await gitHead(root);
+      if (!before && current !== base) {
+        throw new CommandError(
+          "E_CONFLICT",
+          "HEAD изменился во время записи. Проверьте исходную базу.",
+          file,
+        );
+      }
+
+      if (before) {
+        await verifyBase(root, base, current);
+      }
+
+      await baseConfig(root, base);
+      await verifySpec();
+    }
+
+    let document;
+    if (before) {
+      const parsed = parseChangeInput(before.bytes, file);
+      document = parsed.document;
+      const scope = readScopeCheck(parsed.data.scope_check, file);
+      if (!sha256(scope.digest) || !sha256(parsed.data.completion_digest)) {
+        throw new CommandError(
+          "E_FIELD",
+          "Восстановите SHA-256 в scope_check.digest и completion_digest.",
+          file,
+        );
+      }
+
+      base = scope.base;
+      if (scope.digest === digest && parsed.data.completion_digest === completion) {
+        await verifyInputs();
+        await unchanged({ file, before }, fs);
+        return change + ": approval.yaml актуален.";
+      }
+
+      const scopeNode = document.get("scope_check", true);
+      if (isMap(scopeNode)) {
+        if (isAlias(scopeNode.get("base", true))) {
+          scopeNode.set("base", base);
+        }
+
+        if (scope.digest !== digest) {
+          scopeNode.set("digest", digest);
+        }
+      } else {
+        // Materialize an aliased mapping before updating the accepted values.
+        document.set("scope_check", { ...(parsed.data.scope_check as object), base, digest });
+      }
+      document.set("completion_digest", completion);
+    } else {
+      base = await gitHead(root);
+      document = new Document({
+        scope_check: { base, digest },
+        completion_digest: completion,
+      });
+    }
+
+    const directory = path.dirname(file);
+    await checkPath(directory);
+    await fs.mkdir(directory, { recursive: true });
+    await applyEdit({ file, before, after: Buffer.from(document.toString()) }, fs, {
+      command: "scope",
+      verifyInputs,
+    });
+
+    return change + ": approval.yaml записан.";
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") {
+      throw new CommandError(
+        "E_CONFLICT",
+        "Путь занят во время записи. Проверьте файл согласования.",
+        file,
+      );
+    }
+
+    if (isFileError(error) || errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") {
+      throw new CommandError("E_IO", errorMessage(error), file, { cause: error });
+    }
+
+    throw error;
+  }
+}

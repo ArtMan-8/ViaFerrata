@@ -1,12 +1,10 @@
-import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { isScalar, parseDocument } from "yaml";
 
-import { parseConfig, type Config } from "../config.ts";
+import type { Config } from "../config.ts";
 import {
   CommandError,
   errorCode,
@@ -14,13 +12,15 @@ import {
   isFileError,
   type Diagnostic,
 } from "../diagnostics.ts";
-import { plain, topLevelMarkdownNodes } from "../documents/markdown-nodes.ts";
 import { addressIdentity, executions, statuses } from "../documents/schema.ts";
 import type { ParsedDocument } from "../documents/types.ts";
-import { markdownSections, parseYamlFence } from "../documents/yaml-blocks.ts";
 import { checkPath, writeAndClose } from "../filesystem.ts";
+import { coverageRules } from "../rules/coverage.ts";
+import { readChangeInput, type ChangeInput } from "./change-input.ts";
+import { completionChecks, completionDigest } from "./completion-checks.ts";
+import { readScopeCheck } from "./scope-approval.ts";
+import { baseConfig } from "./scope.git.ts";
 import { checkScope } from "./scope.ts";
-import { journalReport } from "./summary.ts";
 import { validateProject, type ValidationResult } from "./validate.ts";
 
 function mapping(value: unknown): value is Record<string, unknown> {
@@ -29,80 +29,6 @@ function mapping(value: unknown): value is Record<string, unknown> {
 
 function string(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-function body(doc: ParsedDocument) {
-  return doc.raw.slice(doc.metadata!.bodyOffset);
-}
-
-function sectionFields(doc: ParsedDocument, sectionName: string) {
-  const source = body(doc);
-  const fields = new Map<string, unknown>();
-  for (const { section, blocks } of markdownSections(topLevelMarkdownNodes(source))) {
-    if (section !== sectionName) {
-      continue;
-    }
-
-    for (const block of blocks) {
-      const { document, closed } = parseYamlFence(block, source, "markdown");
-      if (!closed || document.errors.length || document.warnings.length) {
-        throw new CommandError(
-          "E_YAML",
-          `Некорректный YAML в ${section}: ${document.errors[0]?.message ?? document.warnings[0]?.message ?? "блок не закрыт"}`,
-          doc.file,
-        );
-      }
-
-      let values: unknown;
-      try {
-        values = document.toJS();
-      } catch (error) {
-        throw new CommandError(
-          "E_YAML",
-          `Некорректный YAML в ${section}: ${errorMessage(error)}`,
-          doc.file,
-          { cause: error },
-        );
-      }
-
-      if (!mapping(values)) {
-        continue;
-      }
-
-      for (const [key, value] of Object.entries(values)) {
-        if (fields.has(key)) {
-          throw new CommandError("E_FIELD", "Повтор поля " + key, doc.file);
-        }
-
-        fields.set(key, value);
-      }
-    }
-  }
-
-  return fields;
-}
-
-function hasResult(doc: ParsedDocument) {
-  let section = "",
-    subsection = "";
-  for (const node of topLevelMarkdownNodes(body(doc))) {
-    if (node.type === "heading" && node.depth <= 3) {
-      if (node.depth <= 2) {
-        section = node.depth === 2 ? plain(node) : "";
-      }
-
-      subsection = node.depth === 3 ? plain(node) : "";
-    } else if (
-      section === "Verification and Result" &&
-      subsection === "Result" &&
-      (node.type === "paragraph" || node.type === "list") &&
-      string(plain(node))
-    ) {
-      return true;
-    }
-  }
-
-  return false;
 }
 
 function relevantFiles(project: ValidationResult, change: string) {
@@ -139,12 +65,12 @@ function relevantFiles(project: ValidationResult, change: string) {
   return files;
 }
 
-async function checkPolicy(config: Config, journal: ParsedDocument, checks: string[]) {
-  const events = sectionFields(journal, "Significant Events");
-  const digest = createHash("sha256").update(JSON.stringify(checks.toSorted())).digest("hex");
-  const recordedDigest = events.get("completion_digest");
+async function checkPolicy(config: Config, input: ChangeInput, checks: string[]) {
+  const events = input.data;
+  const digest = completionDigest(checks);
+  const recordedDigest = events.completion_digest;
   if (!string(recordedDigest) || !/^[a-f0-9]{64}$/.test(recordedDigest)) {
-    throw new CommandError("E_FIELD", "Требуется SHA-256 в completion_digest.", journal.file);
+    throw new CommandError("E_FIELD", "Требуется SHA-256 в completion_digest.", input.file);
   }
 
   if (recordedDigest !== digest) {
@@ -152,35 +78,12 @@ async function checkPolicy(config: Config, journal: ParsedDocument, checks: stri
       "E_COMPLETION_BLOCKED",
       "Сверьте согласованный перечень completion_checks и completion_digest. Сумма текущего перечня: " +
         digest,
-      journal.file,
+      input.file,
     );
   }
 
-  const scope = events.get("scope_check");
-  if (
-    !mapping(scope) ||
-    !string(scope.base) ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(scope.base)
-  ) {
-    throw new CommandError("E_FIELD", "Требуется scope_check.base.", journal.file);
-  }
-
-  let raw: string;
-  try {
-    const result = await promisify(execFile)("git", ["show", scope.base + ":viaferrata.toml"], {
-      cwd: config.root,
-    });
-    raw = result.stdout;
-  } catch (error) {
-    throw new CommandError(
-      "E_CONFIG",
-      "Проверьте viaferrata.toml в базовом коммите: до первой задачи сохраните подключение и настройки проекта отдельным коммитом. Причина: " +
-        errorMessage(error),
-      "viaferrata.toml",
-    );
-  }
-
-  const original = parseConfig(config.root, raw);
+  const scope = readScopeCheck(events.scope_check, input.file);
+  const original = await baseConfig(config.root, scope.base);
   if (original.profile === "strict" && config.profile !== "strict") {
     throw new CommandError(
       "E_COMPLETION_BLOCKED",
@@ -205,18 +108,14 @@ function successful(record: Record<string, unknown>) {
 }
 
 function verifyReport(
-  journal: ParsedDocument,
+  input: ChangeInput,
   checks: string[],
   intent: ParsedDocument,
   coverage: boolean,
 ) {
-  const { checks: records } = journalReport(
-    journal.raw,
-    journal.file,
-    journal.metadata!.bodyOffset,
-  );
+  const records = input.data.checks;
   if (!Array.isArray(records) || !records.every(mapping)) {
-    throw new CommandError("E_FIELD", "Требуется список checks с результатами.", journal.file);
+    throw new CommandError("E_FIELD", "Требуется список checks с результатами.", input.file);
   }
 
   for (const record of records) {
@@ -229,21 +128,18 @@ function verifyReport(
       throw new CommandError(
         "E_FIELD",
         "Проверьте subject, outcome, source и revision записи checks.",
-        journal.file,
+        input.file,
       );
     }
 
     if (
-      record.verification !== undefined &&
-      (!string(record.verification) ||
-        !/^V-[1-9]\d*$/.test(record.verification) ||
-        !journal.body?.locals.has(record.verification))
+      record.verifies !== undefined &&
+      (!Array.isArray(record.verifies) ||
+        !record.verifies.every(
+          (id: unknown) => string(id) && /^AC-[1-9]\d*$/.test(id) && intent.body!.locals.has(id),
+        ))
     ) {
-      throw new CommandError(
-        "E_FIELD",
-        "Неизвестный verification: " + JSON.stringify(record.verification),
-        journal.file,
-      );
+      throw new CommandError("E_FIELD", "Проверьте ID критериев в verifies.", input.file);
     }
   }
 
@@ -253,7 +149,7 @@ function verifyReport(
       throw new CommandError(
         "E_COMPLETION_BLOCKED",
         "Для " + subject + " требуется один текущий результат passed с источником и редакцией.",
-        journal.file,
+        input.file,
       );
     }
   }
@@ -267,29 +163,15 @@ function verifyReport(
       continue;
     }
 
-    const target = intent.metadata!.identity.id + "/" + ac;
-    const verifications = (journal.body?.references ?? []).filter(
-      (ref) => ref.key === "Verifies" && ref.value === target,
-    );
-    if (!verifications.length) {
-      throw new CommandError("E_COMPLETION_BLOCKED", "Нет Verifies для " + target, journal.file);
-    }
-
-    const covered = verifications.some(({ owner }) => {
-      if (!owner || !journal.body?.revisions?.get(owner)) {
-        return false;
-      }
-
-      const rows = records.filter((record) => record.verification === owner);
-      return rows.length > 0 && rows.every(successful);
-    });
-
-    if (!covered) {
-      const ids = verifications.map((ref) => ref.owner).join(", ");
+    if (
+      !records.some(
+        (row) => successful(row) && Array.isArray(row.verifies) && row.verifies.includes(ac),
+      )
+    ) {
       throw new CommandError(
-        "E_COMPLETION_BLOCKED",
-        "Для " + target + " проверьте Revision и исход проверок: " + ids,
-        journal.file,
+        coverageRules.verificationCoverage,
+        "Нет успешной проверки для " + ac,
+        input.file,
       );
     }
   }
@@ -393,8 +275,7 @@ export async function completeChange(
   }
   const plan = bundle?.get("plan"),
     intent = bundle?.get("intent"),
-    spec = bundle?.get("spec"),
-    journal = bundle?.get("journal");
+    spec = bundle?.get("spec");
   if (!bundle) {
     throw new CommandError("E_DOCUMENT_NOT_FOUND", "Комплект не найден. Проверьте ID.", dir);
   }
@@ -426,6 +307,14 @@ export async function completeChange(
     );
   }
 
+  if (bundle.has("journal")) {
+    throw new CommandError(
+      "E_COMPLETION_BLOCKED",
+      "Завершите начатую задачу прежней версией CLI перед обновлением.",
+      plan.file,
+    );
+  }
+
   for (const doc of [plan, intent, spec]) {
     const status = doc.metadata?.fields.status;
     if (status !== "approved") {
@@ -451,27 +340,17 @@ export async function completeChange(
     );
   }
 
-  if (!journal) {
-    throw new CommandError(
-      "E_DOCUMENT_NOT_FOUND",
-      "Journal не найден. Проверьте комплект.",
-      path.join(dir, "journal.md"),
-    );
-  }
+  const accepted = await readChangeInput(config.root, change, "approval");
+  await checkScope(config, change, "check", accepted);
+  const checks = completionChecks(spec.raw.slice(spec.metadata!.bodyOffset), spec.file);
+  await checkPolicy(config, accepted, checks);
+  verifyReport(
+    await readChangeInput(config.root, change, "checks"),
+    checks,
+    intent,
+    config.enabledRules.has("verification-coverage"),
+  );
 
-  if (!hasResult(journal)) {
-    throw new CommandError("E_COMPLETION_BLOCKED", "Заполните Result в Journal.", journal.file);
-  }
-
-  await checkScope(config, change, false);
-  const checks = sectionFields(spec, "Definition of Done").get("completion_checks");
-  if (!Array.isArray(checks) || !checks.every(string) || new Set(checks).size !== checks.length) {
-    throw new CommandError("E_FIELD", "Требуется список уникальных completion_checks.", spec.file);
-  }
-
-  await checkPolicy(config, journal, checks);
-  verifyReport(journal, checks, intent, config.enabledRules.has("verification-coverage"));
   await writeCompleted(plan);
-
   return change + ": completed.";
 }

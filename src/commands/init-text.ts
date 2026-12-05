@@ -82,6 +82,14 @@ export function agentsText(original: string, file: string): string {
     (finish === normalized.length || normalized[finish] === "\n") &&
     knownBlock
   ) {
+    if (actual.includes("с началом Implement веди Journal")) {
+      const from = original.indexOf(begin);
+      const to = original.indexOf(end) + end.length;
+      const eol = original.match(/\r?\n/)?.[0] ?? "\n";
+      return (
+        original.slice(0, from) + agentBlock.trimEnd().replaceAll("\n", eol) + original.slice(to)
+      );
+    }
     return original;
   }
 

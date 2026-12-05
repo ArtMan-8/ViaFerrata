@@ -37,6 +37,8 @@ void test("parser rejects repeated, unknown, misplaced and invalid options and p
     ["--root", ".", "validate"],
     ["--profile", "init", "unknown"],
     ["constructor"],
+    ["summary", "--stdin"],
+    ["summary", "change-000042"],
   ]) {
     assert.throws(
       () => argumentsFor(args),
@@ -58,7 +60,13 @@ void test("parser rejects repeated, unknown, misplaced and invalid options and p
     [["new", "srs"], 'vf new srs "Название"'],
     [["new", "other"], 'vf new research "Название"'],
     [["validate", "extra"], "vf validate"],
-    [["summary"], "vf summary --stdin"],
+    [["scope", "change-000042", "--check", "--digest"], "vf scope"],
+    [["scope", "change-000042", "--check", "--record"], "vf scope"],
+    [["scope", "change-000042", "--digest", "--record"], "vf scope"],
+    [["scope", "change-000042", "--check", "--check"], "vf scope"],
+    [["validate", "--check"], "vf validate"],
+    [["scope", "change-000042", "--record", "--record"], "vf scope"],
+    [["complete", "change-000042", "--record"], "vf complete"],
     [["scope"], "vf scope change-NNNNNN"],
     [["complete", "bad"], "vf complete change-NNNNNN"],
   ] as [string[], string][]) {

@@ -10,18 +10,17 @@ export type Arguments =
   | { command: "help" }
   | { command: "version" }
   | { command: "validate" }
-  | { command: "scope"; change: string; digest: boolean }
-  | { command: "summary"; change: string | null }
+  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] }
   | { command: "init"; path?: string; documentsRoot?: string; profile?: "lite" | "strict" }
   | { command: "new"; type: DraftType; title: string };
 
 const draftTypes = ["change", "srs", "adr", "research"] as const;
+const scopeModes = ["check", "digest", "record"] as const;
 const usageForms = {
   init: ["vf init [path] [--profile lite|strict] [--documents-root <path>]"],
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
   validate: ["vf validate"],
-  summary: ["vf summary change-NNNNNN", "vf summary --stdin"],
-  scope: ["vf scope change-NNNNNN [--digest]"],
+  scope: scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
   complete: ["vf complete change-NNNNNN"],
 };
 
@@ -51,8 +50,9 @@ export function argumentsFor(argv: string[]): Arguments {
     version: { type: "boolean" },
     profile: { type: "string" },
     "documents-root": { type: "string" },
+    check: { type: "boolean" },
     digest: { type: "boolean" },
-    stdin: { type: "boolean" },
+    record: { type: "boolean" },
   } as const;
   const globalInvocation = argv[0] === "--help" || argv[0] === "--version";
   let parsed;
@@ -112,41 +112,21 @@ export function argumentsFor(argv: string[]): Arguments {
     throw usage();
   }
 
+  const modes = scopeModes.filter((mode) => values[mode]);
   if (command === "scope") {
     if (
       positionals.length !== 2 ||
       !argument ||
       !addressIdentity(argument)?.bundle ||
-      values.stdin
+      modes.length !== 1
     ) {
       throw usage();
     }
 
-    return { command, change: argument, digest: !!values.digest };
+    return { command, change: argument, mode: modes[0] };
   }
 
-  if (values.digest) {
-    throw usage();
-  }
-
-  if (command === "summary") {
-    if (values.stdin && positionals.length === 1) {
-      return { command, change: null };
-    }
-
-    if (
-      !values.stdin &&
-      positionals.length === 2 &&
-      argument &&
-      addressIdentity(argument)?.bundle
-    ) {
-      return { command, change: argument };
-    }
-
-    throw usage();
-  }
-
-  if (values.stdin) {
+  if (modes.length) {
     throw usage();
   }
 

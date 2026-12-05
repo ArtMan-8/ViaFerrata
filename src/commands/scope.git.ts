@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { parseConfig } from "../config.ts";
 import { CommandError, errorMessage } from "../diagnostics.ts";
 
 const execute = promisify(execFile);
@@ -42,7 +43,7 @@ function records(raw: string) {
   return raw.slice(0, -1).split("\0");
 }
 
-export async function changedPaths(root: string, base: string, allowed: (name: string) => boolean) {
+export async function gitHead(root: string) {
   if ((await git(root, ["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, "") !== root) {
     throw new CommandError(
       "E_LOCATION",
@@ -51,7 +52,29 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
     );
   }
 
-  const head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
+  return (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+}
+
+export async function baseConfig(root: string, base: string) {
+  let raw: string;
+  try {
+    const result = await execute("git", ["show", base + ":viaferrata.toml"], {
+      cwd: root,
+    });
+    raw = result.stdout;
+  } catch (error) {
+    throw new CommandError(
+      "E_CONFIG",
+      "Проверьте viaferrata.toml в базовом коммите: до первой задачи сохраните подключение и настройки проекта отдельным коммитом. Причина: " +
+        errorMessage(error),
+      "viaferrata.toml",
+    );
+  }
+
+  return parseConfig(root, raw);
+}
+
+export async function verifyBase(root: string, base: string, head: string) {
   if (
     base.length !== head.length ||
     (await git(root, ["cat-file", "-t", base])).trim() !== "commit"
@@ -60,6 +83,11 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
   }
 
   await git(root, ["merge-base", "--is-ancestor", base, head]);
+}
+
+export async function changedPaths(root: string, base: string, allowed: (name: string) => boolean) {
+  const head = await gitHead(root);
+  await verifyBase(root, base, head);
 
   const index = records(await git(root, ["ls-files", "-v", "-z"]));
   const hidden = index.find((entry) => /^[a-zS] /.test(entry));

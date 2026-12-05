@@ -15,8 +15,10 @@ vf --version
 ${commandHelp}
 
 new/validate ищут ближайший viaferrata.toml вверх от cwd; неверная конфигурация останавливает поиск.
-scope сверяет пути Git с согласованным scope; --digest выводит сумму масок рабочей Spec.
-summary читает Journal по ID в подключённом проекте либо один отчёт YAML/JSON из stdin.
+Для scope укажите ровно один флаг.
+--check сверяет маски Spec с принятыми и проверяет изменённые пути Git.
+--digest выводит сумму масок рабочей Spec.
+--record после согласования записывает в approval.yaml исходную базу Git и суммы масок и списка completion_checks. При принятой дельте сохраняет исходную базу.
 init использует path либо cwd; первое подключение внутри другого проекта запрещено.
 Опции --profile и --documents-root допускаются до и после init, значение — через пробел или =; повторы запрещены.
 --help и --version используются самостоятельно, без команды и других опций.
@@ -52,7 +54,7 @@ export function createdReport(config: Config, id: string, destination: string): 
     return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}`;
   }
 
-  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения; Journal не создан.\n${relative}`;
+  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.\n${relative}`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {
@@ -88,7 +90,7 @@ export function validationReport(config: Config, result: ValidationResult): stri
 
   if (config.enabledRules.has(coverageRules.verificationCoverage.id)) {
     lines.push(
-      `Включено правило ${coverageRules.verificationCoverage.id}: явные Verifies для AC при execution in_progress.`,
+      `Включено правило ${coverageRules.verificationCoverage.id}: при завершении проверяются результаты для каждого AC.`,
     );
   }
 

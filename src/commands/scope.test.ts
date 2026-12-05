@@ -5,13 +5,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { parse } from "yaml";
+
+import { loadConfig } from "../config.ts";
 import { temporary, write, run } from "../tests/helpers.ts";
+import { checkScope } from "./scope.ts";
 
 const id = "change-000042";
 const directory = `docs/changes/${id}`;
 const sorted = ["src/deep/**", "src/Flat/*", "src/feature.*", "README.md", "readme.md"];
 
-async function fixture(t: TestContext, profile = "lite") {
+async function fixture(t: TestContext, profile = "lite", recorded = true) {
   const root = await temporary(t);
   const git = (...args: string[]) =>
     execFileSync(
@@ -20,7 +24,7 @@ async function fixture(t: TestContext, profile = "lite") {
       { cwd: root, encoding: "utf8" },
     ).trim();
   await write(root, "viaferrata.toml", `profile = "${profile}"\ndocuments_root = "docs"\n`);
-  await write(root, ".gitignore", "*.ignored\n");
+  await write(root, ".gitignore", "*.ignored\n/.viaferrata/\n");
   await write(root, "outside", "old");
   await write(root, "src/feature.ts", "old");
   await write(root, "tracked.ignored", "old");
@@ -30,49 +34,44 @@ async function fixture(t: TestContext, profile = "lite") {
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   const cli = (...args: string[]) => run(["scope", id, ...args], root);
-  const spec = (masks?: string[]) =>
+  const spec = (masks?: string[], checks = ["unit", "lint"]) =>
     write(
       root,
       directory + "/spec.md",
-      `---\nid: "${id}/spec"\n${masks ? "scope: " + JSON.stringify(masks) + "\n" : ""}---\n`,
+      `---\nid: "${id}/spec"\n${masks ? "scope: " + JSON.stringify(masks) + "\n" : ""}---\n## Definition of Done\n\n~~~yaml\ncompletion_checks: ${JSON.stringify(checks)}\n~~~\n`,
     );
   const record = (digest: string, revision = base) =>
     `scope_check:\n  base: "${revision}"\n  digest: "${digest}"`;
-  const journal = (fields: string) =>
-    write(
-      root,
-      directory + "/journal.md",
-      `---\nid: "${id}/journal"\n---\n\n## Significant Events\n\n\`\`\`yaml\n${fields}\n\`\`\`\n`,
-    );
-  const approve = (digest: string, revision = base) =>
-    journal(`decisions: ["Принята указанная область."]\n${record(digest, revision)}`);
+  const approval = (fields: string) =>
+    write(root, ".viaferrata/changes/" + id + "/approval.yaml", fields);
+  const approve = (digest: string, revision = base) => approval(record(digest, revision));
   await spec(sorted);
   const digest = cli("--digest");
   assert.equal(digest.status, 0, digest.text);
-  await approve(digest.stdout.trim());
-  return { root, git, base, cli, spec, record, journal, approve, digest: digest.stdout.trim() };
+  if (recorded) {
+    await approve(digest.stdout.trim());
+  }
+  return { root, git, base, cli, spec, record, approval, approve, digest: digest.stdout.trim() };
 }
 
 void test("scope uses one tree order for hashing and requires an explicit accepted delta", async (t) => {
-  const { root, cli, spec, record, journal, approve, digest } = await fixture(t, "strict");
+  const { root, cli, spec, record, approval, approve, digest } = await fixture(t, "strict");
   assert.equal(digest, createHash("sha256").update(JSON.stringify(sorted)).digest("hex"));
   await spec(sorted.toReversed());
   const before = await fs.readFile(path.join(root, directory, "spec.md"));
   assert.equal(cli("--digest").stdout.trim(), digest);
-  assert.equal(cli().status, 0);
+  assert.equal(cli("--check").status, 0);
   assert.deepEqual(await fs.readFile(path.join(root, directory, "spec.md")), before);
   await spec([...sorted, "extra.*"]);
   await write(root, "extra.ts", "new");
-  assert.match(cli().stderr, /Сумма scope/);
+  assert.match(cli("--check").stderr, /Сумма scope/);
   const updated = cli("--digest").stdout.trim();
   await approve(updated);
-  assert.equal(cli().status, 0);
-  await journal(record(updated));
-  assert.match(cli().stderr, /decisions/);
-  await journal(`decisions: ["ok"]\n${record(updated)}\n${record(updated)}`);
-  assert.match(cli().stderr, /E_YAML/);
+  assert.equal(cli("--check").status, 0);
+  await approval(record(updated) + "\n" + record(updated));
+  assert.match(cli("--check").stderr, /E_YAML/);
   await approve(updated, "1".repeat(40));
-  assert.match(cli().stderr, /E_IO/);
+  assert.match(cli("--check").stderr, /E_IO/);
   for (const mask of ["/absolute", "C:/abs", "../up", "a//b", "x/**/y", "src/[ab]", "a\\b"]) {
     await spec([mask]);
     assert.match(cli("--digest").stderr, /маска scope/);
@@ -87,17 +86,17 @@ void test("scope names every Git layer, including opposite edits and both rename
   await write(root, "src/deep/nested/.dot", "ok");
   await write(root, "src/Flat/.new", "ok");
   await write(root, "untracked.ignored", "ignored");
-  const ok = cli();
+  const ok = cli("--check");
   assert.equal(ok.status, 0, ok.text);
   await write(root, "outside", "changed");
   git("add", "outside");
   await write(root, "outside", "old");
-  let out = cli();
+  let out = cli("--check");
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /staged: "outside"/);
   assert.match(out.stderr, /unstaged: "outside"/);
   git("commit", "-qm", "staged change");
-  assert.match(cli().stderr, /base → HEAD: "outside"/);
+  assert.match(cli("--check").stderr, /base → HEAD: "outside"/);
   git("mv", "outside", "src/feature.moved");
   git("mv", "src/feature.ts", "other-end");
   await write(root, "tracked.ignored", "changed");
@@ -111,7 +110,7 @@ void test("scope names every Git layer, including opposite edits and both rename
   ]) {
     await write(root, name, "new");
   }
-  out = cli();
+  out = cli("--check");
   for (const name of [
     "src/Feature.ts",
     "src/Flat/nested/new",
@@ -131,23 +130,23 @@ void test("scope names every Git layer, including opposite edits and both rename
 void test("scope rejects unsupported object types, conflicts and an unrelated base", async (t) => {
   const { root, cli, git, base, approve, digest } = await fixture(t);
   await fs.symlink("missing", path.join(root, "src/feature.link"));
-  assert.match(cli().stderr, /untracked: "src\/feature.link" — неподдерживаемый/);
+  assert.match(cli("--check").stderr, /untracked: "src\/feature.link" — неподдерживаемый/);
   git("add", "src/feature.link");
-  assert.match(cli().stderr, /staged: "src\/feature.link" — неподдерживаемый/);
+  assert.match(cli("--check").stderr, /staged: "src\/feature.link" — неподдерживаемый/);
   await fs.rm(path.join(root, "src/feature.link"));
   await write(root, "src/feature.link", "regular");
-  assert.match(cli().stderr, /unstaged: "src\/feature.link" — неподдерживаемый/);
+  assert.match(cli("--check").stderr, /unstaged: "src\/feature.link" — неподдерживаемый/);
   git("update-index", "--add", "--cacheinfo", `160000,${base},src/feature.module`);
-  assert.match(cli().stderr, /staged: "src\/feature.module" — неподдерживаемый/);
+  assert.match(cli("--check").stderr, /staged: "src\/feature.module" — неподдерживаемый/);
   const blob = git("rev-parse", "HEAD:outside");
   execFileSync("git", ["update-index", "--index-info"], {
     cwd: root,
     input: `100644 ${blob} 1\tconflict\n100644 ${blob} 2\tconflict\n`,
   });
-  assert.match(cli().stderr, /staged: "conflict" — неподдерживаемый/);
+  assert.match(cli("--check").stderr, /staged: "conflict" — неподдерживаемый/);
   const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-m", "unrelated");
   await approve(digest, unrelated);
-  assert.match(cli().stderr, /E_IO/);
+  assert.match(cli("--check").stderr, /E_IO/);
 });
 
 void test("scope requires the addressed file and preserves the reason for invalid placement", async (t) => {
@@ -158,10 +157,120 @@ void test("scope requires the addressed file and preserves the reason for invali
   const noSpec = invoke("--digest");
   assert.equal(noSpec.status, 2);
   assert.match(noSpec.stderr, /spec\.md:1:1 E_DOCUMENT_NOT_FOUND/);
-  await write(root, directory + "/spec.md", `---\nid: ${id}/journal\n---\n`);
+  await write(root, directory + "/spec.md", `---\nid: ${id}/plan\n---\n`);
   assert.match(invoke("--digest").stderr, /E_LOCATION: \[document-location\]/);
   await write(root, directory + "/spec.md", `---\nid: ${id}/spec\n---\n`);
-  const noJournal = invoke();
-  assert.equal(noJournal.status, 2);
-  assert.match(noJournal.stderr, /journal\.md:1:1 E_DOCUMENT_NOT_FOUND/);
+  const noApproval = invoke("--check");
+  assert.equal(noApproval.status, 2);
+  assert.match(noApproval.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+});
+
+void test("record creates approval, preserves an unchanged file, and retains the base after a delta", async (t) => {
+  const { root, git, base, cli, spec, digest } = await fixture(t, "strict", false);
+  const dir = path.join(root, ".viaferrata/changes", id);
+  const file = path.join(dir, "approval.yaml");
+  const read = () => fs.readFile(file, "utf8");
+  const record = () => {
+    const result = cli("--record");
+    assert.equal(result.status, 0, result.text);
+  };
+  const sum = (sortedChecks: string[]) =>
+    createHash("sha256").update(JSON.stringify(sortedChecks)).digest("hex");
+
+  record();
+  assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
+  assert.deepEqual(parse(await read()), {
+    scope_check: { base, digest },
+    completion_digest: sum(["lint", "unit"]),
+  });
+  await fs.chmod(file, 0o640);
+  await fs.appendFile(file, "# решение владельца\n");
+  await fs.utimes(file, 1000, 1000);
+  const before = await read();
+  const mtime = (await fs.stat(file)).mtimeMs;
+  await spec(sorted.toReversed(), ["lint", "unit"]);
+  record();
+  assert.equal(await read(), before);
+  assert.equal((await fs.stat(file)).mtimeMs, mtime);
+
+  git("commit", "--allow-empty", "-qm", "advance HEAD");
+  assert.notEqual(git("rev-parse", "HEAD"), base);
+  await spec([...sorted, "extra.txt"], ["build"]);
+  const rejected = cli("--check");
+  assert.equal(rejected.status, 2, rejected.text);
+  assert.match(rejected.stderr, /E_SCOPE/);
+  const newDigest = cli("--digest").stdout.trim();
+  assert.notEqual(newDigest, digest);
+  assert.equal(await read(), before);
+  assert.equal((await fs.stat(file)).mtimeMs, mtime);
+  record();
+  assert.deepEqual(parse(await read()), {
+    scope_check: { base, digest: newDigest },
+    completion_digest: sum(["build"]),
+  });
+  assert.match(await read(), /решение владельца/);
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o640);
+  assert.equal(cli("--check").status, 0);
+  assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
+});
+
+void test("record preserves malformed input, invalid bases and symlinks for diagnosis", async (t) => {
+  const { root, git, cli, approval, record, spec, digest } = await fixture(t);
+  const dir = path.join(root, ".viaferrata/changes", id);
+  const file = path.join(dir, "approval.yaml");
+  const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-m", "unrelated");
+  const full = (base: string) => record(digest, base) + "\ncompletion_digest: " + digest;
+  for (const [content, reason] of [
+    ["scope_check: [", /E_YAML/],
+    [record(digest), /E_FIELD/],
+    [record("bad") + "\ncompletion_digest: " + digest, /E_FIELD/],
+    [full("HEAD"), /E_FIELD/],
+    [full(git("rev-parse", "HEAD:outside")), /E_FIELD/],
+    [full("1".repeat(40)), /E_IO/],
+    [full(unrelated), /E_IO/],
+  ] as const) {
+    await approval(content);
+    const result = cli("--record");
+    assert.equal(result.status, 2, result.text);
+    assert.match(result.stderr, reason);
+    assert.equal(await fs.readFile(file, "utf8"), content);
+  }
+  await fs.rename(file, file + ".original");
+  await fs.symlink(file + ".original", file);
+  assert.match(cli("--record").stderr, /E_UNSUPPORTED/);
+  assert.equal(await fs.readlink(file), file + ".original");
+  assert.equal(await fs.readFile(file, "utf8"), full(unrelated));
+  await fs.rename(dir, dir + ".original");
+  await fs.symlink(dir + ".original", dir);
+  assert.match(cli("--record").stderr, /E_UNSUPPORTED/);
+  await spec(sorted, ["unit", "unit"]);
+  assert.match(cli("--record").stderr, /E_FIELD.*completion_checks/);
+});
+
+void test("record detects a concurrent edit and cleans the temporary file on write failure", async (t) => {
+  const { root, cli, spec } = await fixture(t, "lite", false);
+  const config = await loadConfig(root);
+  const dir = path.join(root, ".viaferrata/changes", id);
+  const file = path.join(dir, "approval.yaml");
+  const result = cli("--record");
+  assert.equal(result.status, 0, result.text);
+  const original = await fs.readFile(file, "utf8");
+  await spec(sorted, ["build"]);
+  await t.test("replacement fails", async (subtest) => {
+    subtest.mock.method(fs, "rename", async () => {
+      throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+    });
+    await assert.rejects(checkScope(config, id, "record"), { code: "E_IO", message: /no space/ });
+    assert.equal(await fs.readFile(file, "utf8"), original);
+  });
+  await t.test("approval changes during the write", async (subtest) => {
+    const open = fs.open;
+    subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+      await fs.appendFile(file, "# concurrent edit\n");
+      return open(...args);
+    });
+    await assert.rejects(checkScope(config, id, "record"), { code: "E_CONFLICT" });
+    assert.equal(await fs.readFile(file, "utf8"), original + "# concurrent edit\n");
+  });
+  assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
 });

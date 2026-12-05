@@ -16,6 +16,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   await write(root, "viaferrata.toml", 'profile = "strict"\n');
+  await write(root, ".gitignore", "/.viaferrata/\n");
   git("init", "-q");
   git("add", "viaferrata");
   git(
@@ -49,53 +50,17 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await edit(root, dir + "spec.md", (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n");
   const digest = run(["scope", change, "--digest"], root).stdout.trim();
   const policy = createHash("sha256").update('["test"]').digest("hex");
-  const journal = `---
-id: ${change}/journal
-created: "2026-11-24"
-updated: "2026-11-24"
----
-
-# Результат
-
-## Current State
-
-Работа выполнена.
-
-## Significant Events
-
-\`\`\`yaml
-decisions: [Согласовано]
-scope_check:
-  base: ${base}
-  digest: ${digest}
-completion_digest: ${policy}
-\`\`\`
-
-## Verification and Result
-
-### Verification
-
-\`\`\`yaml
-checks:
-  - subject: test
-    outcome: passed
-    source: CI
-    revision: inputs
-    verification: V-1
-\`\`\`
-
-#### V-1: Экспорт
-
-- Verifies:
-  - [${change}/intent/AC-1]
-- Revision: inputs
-
-### Result
-
-Проверен пустой экспорт.
-`;
+  const local = ".viaferrata/changes/" + change + "/";
+  const acceptance = local + "approval.yaml";
+  const results = local + "checks.yaml";
+  const approval = `scope_check: {base: "${base}", digest: "${digest}"}\ncompletion_digest: "${policy}"\n`;
+  const report =
+    "checks:\n  - {subject: test, outcome: passed, source: CI, revision: inputs, verifies: [AC-1]}\n";
+  const recorded = run(["scope", change, "--record"], root);
+  assert.equal(recorded.status, 0, recorded.text);
+  const initialApproval = await fs.readFile(path.join(root, acceptance));
   const cli = () => run(["complete", change], root);
-  await write(root, dir + "journal.md", journal);
+  await write(root, results, report);
   assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*P-1/);
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
@@ -104,20 +69,16 @@ checks:
     ["outcome: passed", "outcome: blocked", /test/],
     ["outcome: passed", "outcome: failed", /test/],
     ["revision: inputs", "revision: null", /test/],
-    ["- Revision: inputs", "- Revision:", /V-1/],
-    ["- Verifies:", "- Evidence:", /AC-1/],
-    ["    verification: V-1", "    verification: V-2", /E_FIELD:.*V-2/],
-    [policy, "other", /E_FIELD:.*completion_digest/],
-    ["decisions: [Согласовано]", "decisions: []", /decisions/],
-    ["Проверен пустой экспорт.", "", /Result/],
+    ["verifies: [AC-1]", "verifies: []", /AC-1/],
+    ["verifies: [AC-1]", "verifies: [AC-2]", /E_FIELD/],
   ] as const) {
-    await write(root, dir + "journal.md", journal.replace(before, after));
+    await write(root, results, report.replace(before, after));
     const result = cli();
     assert.notEqual(result.status, 0, result.text);
     assert.match(result.stderr, reason);
     assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   }
-  await write(root, dir + "journal.md", journal);
+  await write(root, results, report);
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test]", "completion_checks: ["),
   );
@@ -126,31 +87,11 @@ checks:
     s.replace("completion_checks: [\n", "completion_checks: [test]\n"),
   );
 
-  const duplicate = journal.replace("#### V-1:", "```yaml\nchecks: []\n```\n\n#### V-1:");
-  await write(root, dir + "journal.md", duplicate);
-  const location = (stderr: string) =>
-    stderr
-      .split("\n")
-      .find((line) => line.includes("Несколько блоков checks"))
-      ?.split(" E_FIELD:")[0];
-  const expected =
-    dir +
-    "journal.md:" +
-    duplicate.slice(0, duplicate.indexOf("```yaml\nchecks: []")).split("\n").length +
-    ":1";
-  assert.equal(location(cli().stderr), expected);
-  assert.equal(location(run(["summary", change], root).stderr), expected);
-  // Put the incomplete V first so coverage must find the valid V for this AC.
-  const extraVerification = journal
-    .replace(
-      "    verification: V-1",
-      "    verification: V-1\n  - { subject: extra, outcome: passed, source: CI, revision: inputs, verification: V-2 }",
-    )
-    .replace(
-      "#### V-1:",
-      `#### V-2: Повтор\n\n- Verifies:\n  - [${change}/intent/AC-1]\n\n#### V-1:`,
-    );
-  await write(root, dir + "journal.md", extraVerification);
+  await write(root, results, report + "checks: []\n");
+  assert.match(cli().stderr, /E_YAML/);
+  await fs.unlink(path.join(root, results));
+  assert.match(cli().stderr, /checks.yaml.*E_DOCUMENT_NOT_FOUND/);
+  await write(root, results, report);
   const covered = cli();
   assert.equal(covered.status, 0, covered.text);
   assert.equal(
@@ -158,13 +99,14 @@ checks:
     plan.replace("'in_progress'", "completed"),
   );
   await write(root, dir + "plan.md", plan);
-  await write(root, dir + "journal.md", journal);
+  await write(root, results, report);
   const configPath = path.join(root, "viaferrata.toml");
   const originalConfig = await fs.readFile(configPath, "utf8");
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test]", "completion_checks: [test, build]"),
   );
   assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
+  assert.deepEqual(await fs.readFile(path.join(root, acceptance)), initialApproval);
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test, build]", "completion_checks: [test]"),
   );
@@ -174,22 +116,27 @@ checks:
   await edit(root, dir + "spec.md", (s) => s.replace("src/export.js", "*"));
   await write(
     root,
-    dir + "journal.md",
-    journal.replace(digest, run(["scope", change, "--digest"], root).stdout.trim()),
+    acceptance,
+    approval.replace(digest, run(["scope", change, "--digest"], root).stdout.trim()),
   );
-  await edit(root, dir + "journal.md", (s) => s.replace(base, beforeSetup));
+  await edit(root, acceptance, (s) => s.replace(base, beforeSetup));
+  const invalidApproval = await fs.readFile(path.join(root, acceptance));
+  const recordInvalid = run(["scope", change, "--record"], root);
+  assert.equal(recordInvalid.status, 2, recordInvalid.text);
+  assert.match(recordInvalid.stderr, /E_CONFIG.*базовом коммите/);
+  assert.deepEqual(await fs.readFile(path.join(root, acceptance)), invalidApproval);
   const missingConfig = cli();
   assert.notEqual(missingConfig.status, 0);
   assert.match(missingConfig.stderr, /E_CONFIG.*базовом коммите/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
-  await edit(root, dir + "journal.md", (s) => s.replace(beforeSetup, base));
+  await edit(root, acceptance, (s) => s.replace(beforeSetup, base));
   await write(root, "viaferrata.toml", 'profile = "lite"\n');
   assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*профиль strict/);
   await fs.writeFile(configPath, originalConfig);
   await write(
     root,
-    dir + "journal.md",
-    journal.replace(digest, run(["scope", change, "--digest"], root).stdout.trim()),
+    acceptance,
+    approval.replace(digest, run(["scope", change, "--digest"], root).stdout.trim()),
   );
   // An unrelated, pre-existing draft must not veto this transition.
   await write(root, "viaferrata/changes/change-000043/intent.md", "# Неполный комплект");
@@ -204,7 +151,7 @@ checks:
     "other draft",
   );
   const updatedBase = git("rev-parse", "HEAD");
-  await edit(root, dir + "journal.md", (s) => s.replace(base, updatedBase));
+  await edit(root, acceptance, (s) => s.replace(base, updatedBase));
   await edit(root, dir + "intent.md", (s) => s.replace("srs-000007/R-1", "srs-000007/R-999"));
   const missingTarget = cli()
     .stderr.trim()
@@ -297,9 +244,8 @@ checks:
     "-qm",
     "lite project",
   );
-  await edit(root, dir + "journal.md", (s) =>
-    s.replace(updatedBase, git("rev-parse", "HEAD")).replace("- Verifies:", "- Evidence:"),
-  );
+  await edit(root, acceptance, (s) => s.replace(updatedBase, git("rev-parse", "HEAD")));
+  await write(root, results, report.replace("verifies: [AC-1]", "verifies: []"));
   await write(
     root,
     "viaferrata.toml",

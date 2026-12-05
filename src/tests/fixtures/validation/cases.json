@@ -246,18 +246,6 @@
     "overlay": "overlays/duplicate-document-id"
   },
   {
-    "name": "status-in-journal",
-    "exitCode": 0,
-    "errors": [],
-    "warnings": [
-      {
-        "code": "W_FORM",
-        "path": "viaferrata/changes/change-000042/journal.md"
-      }
-    ],
-    "overlay": "overlays/status-in-journal"
-  },
-  {
     "name": "unknown-config-key",
     "exitCode": 2,
     "errors": [
