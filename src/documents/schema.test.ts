@@ -5,7 +5,7 @@ import { identity, addressIdentity } from "./schema.ts";
 
 void test("six-digit document and bundle IDs include 100000 and reject zero and other widths", () => {
   for (const number of ["000001", "100000", "999999"]) {
-    for (const type of ["intent", "spec", "plan", "journal"]) {
+    for (const type of ["intent", "spec", "plan"]) {
       assert(identity(`change-${number}/${type}`));
     }
     for (const type of ["srs", "research", "adr"]) {

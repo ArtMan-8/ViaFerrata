@@ -95,6 +95,6 @@ void test("manifest records exact bytes, new files and deterministic path order"
   const configured = await inputManifest(root);
   await write(root, "dist/src/cli.js", "generated output");
   await write(root, "evidence/result.json", "historical result");
-  await write(root, "viaferrata/changes/change-000001/journal.md", "updated result");
+  await write(root, "viaferrata/changes/change-000001/plan.md", "updated plan");
   assert.deepEqual(await inputManifest(root), configured);
 });

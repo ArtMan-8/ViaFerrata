@@ -54,13 +54,6 @@ async function bundle(root: string, location: string, execution: string, body: s
       `status: approved\nexecution: ${execution}\n`,
     ),
   );
-  if (execution !== "cancelled" && execution !== "not_started") {
-    await write(
-      root,
-      `${location}/journal.md`,
-      document(`${id}/journal`, "## Current State\nФикстура.", ""),
-    );
-  }
 }
 async function check(root: string) {
   return validateProject(await loadConfig(root));
@@ -260,7 +253,7 @@ void test("new reserves an occupied archive filename as well as incomplete direc
   );
 });
 
-void test("deleting an unstarted bundle leaves no Journal and releases its number", async (t) => {
+void test("deleting an unstarted bundle releases its number", async (t) => {
   const root = await project(t, false);
   const config = await loadConfig(root);
   const first = await createDraft(config, "change", "Неначатая задача");

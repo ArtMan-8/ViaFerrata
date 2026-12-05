@@ -20,6 +20,9 @@ void test("help/version and usage work without a project", async (t) => {
   assert.equal(run([], root).status, 0);
   assert.match(run(["--help"], root).text, /vf.*validate/);
   assert.equal(run(["--version"], root).stdout.trim(), await packageVersion());
+  const missingMode = run(["scope", "change-000042"], root);
+  assert.equal(missingMode.status, 2);
+  assert.match(missingMode.stderr, /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record/);
   for (const args of [
     ["unknown"],
     ["validate", "extra"],
@@ -179,11 +182,11 @@ void test("invalid new syntax preserves the project and shows the new command sy
   }
 });
 
-void test("commands preserve the same source diagnostic for a malformed Journal", async (t) => {
+void test("commands preserve the same source diagnostic for a malformed Spec", async (t) => {
   const root = await project(t);
   const change = "change-000042";
-  const file = `viaferrata/changes/${change}/journal.md`;
-  await write(root, file, "---\nid: [\n---\n# Journal\n");
+  const file = `viaferrata/changes/${change}/spec.md`;
+  await write(root, file, "---\nid: [\n---\n# Spec\n");
   const validation = run(["validate"], root);
   assert.equal(validation.status, 1);
   const header = validation.stderr
@@ -191,18 +194,22 @@ void test("commands preserve the same source diagnostic for a malformed Journal"
     .find((line) => line.includes("E_YAML: [valid-yaml]"));
   assert.ok(header, validation.stderr);
   assert(header.startsWith(`${file}:2:6 E_YAML:`), header);
-  for (const command of ["summary", "scope", "complete"]) {
-    const result = run([command, change], root);
-    assert.equal(result.status, 2);
-    assert(result.stderr.split("\n").includes(header), result.stderr);
-  }
+  const scope = run(["scope", change, "--check"], root);
+  assert.equal(scope.status, 2);
+  assert(scope.stderr.split("\n").includes(header), scope.stderr);
+  const complete = run(["complete", change], root);
+  assert.equal(complete.status, 2);
+  assert.match(complete.stderr, /E_STRUCTURE.*spec.md/);
 });
 
 void test("commands report the same missing change without changing files", async (t) => {
   const root = await project(t);
   const before = await snapshot(root);
-  for (const command of ["summary", "scope", "complete"]) {
-    const result = run([command, "change-999999"], root);
+  for (const args of [
+    ["scope", "change-999999", "--check"],
+    ["complete", "change-999999"],
+  ]) {
+    const result = run(args, root);
     assert.equal(result.status, 2);
     assert.match(result.stderr, /E_DOCUMENT_NOT_FOUND/);
   }

@@ -105,46 +105,6 @@ function validatePlanCoverage(
   return diagnostics;
 }
 
-function validateVerificationCoverage(
-  index: DocumentIndex<ParsedDocument>,
-  incoming: Incoming,
-): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-  for (const bundle of index.bundles.values()) {
-    const plan = bundle.get("plan");
-    const intent = bundle.get("intent");
-    if (
-      plan?.archived ||
-      plan?.metadata?.fields.execution !== "in_progress" ||
-      !intent?.body ||
-      intent.archived
-    ) {
-      continue;
-    }
-
-    const journal = plan.metadata.identity.change + "/journal/V-";
-    for (const local of intent.body.locals) {
-      const target = intent.metadata.identity.id + "/" + local;
-      if (
-        local.startsWith("AC-") &&
-        !incoming
-          .get(target)
-          ?.some((edge) => edge.kind === "Verifies" && edge.source.startsWith(journal))
-      ) {
-        diagnostics.push(
-          diagnostic(
-            intent.file,
-            coverageRules.verificationCoverage,
-            `Для ${target} пока нет прямой ссылки Verifies из Journal.`,
-          ),
-        );
-      }
-    }
-  }
-
-  return diagnostics;
-}
-
 function applicableDiagnostics(items: Diagnostic[], archived = false): Diagnostic[] {
   return archived
     ? items.filter((item) => item.code !== "W_FORM" && item.code !== "E_DRAFT_PLACEHOLDER")
@@ -226,9 +186,6 @@ export async function validateProject(config: Config): Promise<ValidationResult>
     ...validateBundles(indexed.value, path.relative(config.root, config.directories.changes)),
     ...validateReferences(documents, indexed.value),
     ...relations.diagnostics,
-    ...(config.enabledRules.has(coverageRules.verificationCoverage.id)
-      ? validateVerificationCoverage(indexed.value, relations.incoming)
-      : []),
     ...validateArchiveChanges(documents, indexed.value),
     ...(config.enabledRules.has(coverageRules.planRequirementCoverage.id)
       ? validatePlanCoverage(indexed.value, relations.incoming)

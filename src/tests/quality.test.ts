@@ -45,10 +45,10 @@ function templateContract(source: string) {
   };
 }
 
-void test("formatter preserves all seven template contracts and is idempotent", async (t) => {
+void test("formatter preserves all template contracts and is idempotent", async (t) => {
   const root = await qualityProject(t);
   const contracts = new Map<string, ReturnType<typeof templateContract>>();
-  for (const name of ["intent", "spec", "plan", "journal", "srs", "research", "adr"]) {
+  for (const name of ["intent", "spec", "plan", "srs", "research", "adr"]) {
     const file = `templates/${name}.md`;
     const source = await fs.readFile(path.join(repo, file), "utf8");
     contracts.set(file, templateContract(source));

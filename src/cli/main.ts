@@ -1,12 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { text } from "node:stream/consumers";
 
 import { completeChange } from "../commands/complete.ts";
 import { initProject } from "../commands/init.ts";
 import { createDraft } from "../commands/new.ts";
 import { checkScope } from "../commands/scope.ts";
-import { journalSummary, inputSummary } from "../commands/summary.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
 import {
@@ -93,11 +91,6 @@ export async function main(
       return 0;
     }
 
-    if (args.command === "summary" && args.change === null) {
-      output.log(inputSummary(await text(process.stdin)));
-      return 0;
-    }
-
     const found = await findProjectRoot(root);
     if (!found) {
       throw new CommandError(
@@ -120,12 +113,7 @@ export async function main(
     }
 
     if (args.command === "scope") {
-      output.log(await checkScope(config, args.change, args.digest));
-      return 0;
-    }
-
-    if (args.command === "summary" && args.change !== null) {
-      output.log(await journalSummary(config, args.change));
+      output.log(await checkScope(config, args.change, args.mode));
       return 0;
     }
 

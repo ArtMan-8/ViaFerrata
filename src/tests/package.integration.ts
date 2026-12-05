@@ -176,22 +176,9 @@ void test(
     assert.deepEqual(await snapshot(target), after);
     const next = command(movedExecutable, ["new", "change", "После архивирования"], consumerCwd);
     assert.match(next, /change-000002/);
-    const journalTemplate = await fs.readFile(
-      path.join(movedPackage, "templates/journal.md"),
-      "utf8",
-    );
-    await write(
-      target,
-      "viaferrata/changes/change-000002/journal.md",
-      journalTemplate
-        .replaceAll("{{change_id}}", "change-000002")
-        .replaceAll("{{title}}", "Проверка")
-        .replaceAll("{{date}}", "2026-11-23"),
-    );
-    assert.match(
-      command(movedExecutable, ["summary", "change-000002"], consumerCwd),
-      /Записанных проверок: 0/,
-    );
+    for (const arg of ["change-000002", "--stdin"]) {
+      assert.match(run(["summary", arg], consumerCwd, movedExecutable).stderr, /E_CLI_SYNTAX/);
+    }
     const digest = command(
       movedExecutable,
       ["scope", "change-000002", "--digest"],
@@ -205,23 +192,82 @@ void test(
       ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"],
       target,
     );
-    const base = command("git", ["rev-parse", "HEAD"], target).trim();
-    await edit(target, "viaferrata/changes/change-000002/journal.md", (text) =>
-      text.replace(
-        "decisions: []",
-        `decisions: ["Область согласована"]\nscope_check:\n  base: "${base}"\n  digest: "${digest}"`,
-      ),
-    );
+    command(movedExecutable, ["scope", "change-000002", "--record"], consumerCwd);
     assert.match(
-      command(movedExecutable, ["scope", "change-000002"], consumerCwd),
+      command(movedExecutable, ["scope", "change-000002", "--check"], consumerCwd),
       /Scope проверен/,
     );
+    const missingMode = run(["scope", "change-000002"], consumerCwd, movedExecutable);
+    assert.equal(missingMode.status, 2, missingMode.text);
+    assert.match(missingMode.stderr, /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record/);
     const planPath = path.join(target, "viaferrata/changes/change-000002/plan.md");
     const draftPlan = await fs.readFile(planPath);
     const completion = run(["complete", "change-000002"], consumerCwd, movedExecutable);
     assert.notEqual(completion.status, 0);
     assert.doesNotMatch(completion.stderr, /E_CLI_SYNTAX|E_CLI_COMMAND_USAGE|E_INTERNAL/);
     assert.deepEqual(await fs.readFile(planPath), draftPlan);
+    for (const profile of ["lite", "strict"]) {
+      const projectRoot = path.join(temp, "complete-" + profile);
+      await fs.cp(path.join(fixtureRoot, "base"), projectRoot, { recursive: true });
+      await write(projectRoot, "viaferrata.toml", `profile = "${profile}"\n`);
+      command(movedExecutable, ["init", projectRoot], temp);
+      command("git", ["init", "-q"], projectRoot);
+      command("git", ["add", "."], projectRoot);
+      command(
+        "git",
+        ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"],
+        projectRoot,
+      );
+      const id = "change-000042";
+      const bundle = "viaferrata/changes/" + id + "/";
+      const local = ".viaferrata/changes/" + id + "/";
+      for (const name of ["intent", "spec", "plan"]) {
+        await edit(projectRoot, bundle + name + ".md", (s) =>
+          s
+            .replace("status: draft", "status: approved")
+            .replace("execution: not_started", "execution: in_progress")
+            .replace("- [ ] P-1", "- [x] P-1"),
+        );
+      }
+      await edit(
+        projectRoot,
+        bundle + "spec.md",
+        (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n",
+      );
+      command(movedExecutable, ["scope", id, "--record"], projectRoot);
+      const record = {
+        subject: "test",
+        outcome: "passed",
+        source: "fixture",
+        revision: "fixture-1",
+        verifies: ["AC-1"],
+      };
+      await write(projectRoot, local + "checks.yaml", JSON.stringify({ checks: [record] }));
+      if (profile === "strict") {
+        await edit(
+          projectRoot,
+          bundle + "intent.md",
+          (s) =>
+            s +
+            "\n### AC-2: Повторная выгрузка\n\n- Verification: Сравнить экспорт при повторном вызове.\n",
+        );
+        const missing = run(["complete", id], projectRoot, movedExecutable);
+        assert.match(missing.stderr, /E_COMPLETION_BLOCKED.*AC-2/);
+        await write(
+          projectRoot,
+          local + "checks.yaml",
+          JSON.stringify({
+            checks: [{ ...record, revision: "fixture-2", verifies: ["AC-1", "AC-2"] }],
+          }),
+        );
+      }
+      assert.match(command(movedExecutable, ["complete", id], projectRoot), /completed/);
+      assert.deepEqual((await fs.readdir(path.join(projectRoot, bundle))).sort(), [
+        "intent.md",
+        "plan.md",
+        "spec.md",
+      ]);
+    }
     await verifyLaunchModes(temp, tarball);
     const workflow = path.join(movedPackage, "instructions/workflow.md");
     await fs.rename(workflow, workflow + ".unavailable");

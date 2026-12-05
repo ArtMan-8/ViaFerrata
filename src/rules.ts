@@ -46,7 +46,6 @@ export const coreRules = [
   structureRules.waveExecution,
   structureRules.waveSteps,
   bundleRules.completeChange,
-  bundleRules.changeJournal,
   deltaRules.requirementDelta,
   referenceRules.referenceList,
   referenceRules.referenceListStyle,

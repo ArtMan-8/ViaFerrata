@@ -69,22 +69,6 @@ export function validateBundles(index: DocumentIndex, changesPath: string): Diag
         }
       }
     }
-
-    const execution = bundle.get("plan")?.metadata?.fields.execution;
-    if (
-      first &&
-      typeof execution === "string" &&
-      ["in_progress", "blocked", "completed"].includes(execution) &&
-      !bundle.has("journal")
-    ) {
-      diagnostics.push(
-        diagnostic(
-          first.file,
-          bundleRules.changeJournal,
-          "Начатая задача требует Journal; сохраните состояние реализации.",
-        ),
-      );
-    }
   }
 
   return diagnostics;

@@ -5,10 +5,9 @@ import test from "node:test";
 
 import { repo, project, run, write } from "./helpers.ts";
 
-void test("manually filled Journal, SRS, Research and ADR forms pass the real validator", async (t) => {
+void test("manually filled SRS, Research and ADR forms pass the real validator", async (t) => {
   const root = await project(t);
   const forms = [
-    ["journal", "viaferrata/changes/change-000042/journal.md", "change-000042/journal"],
     ["srs", "viaferrata/specs/library.md", "srs-000999"],
     ["research", "viaferrata/research/library.md", "research-000999"],
     ["adr", "viaferrata/adr/library.md", "adr-000999"],
@@ -26,12 +25,7 @@ void test("manually filled Journal, SRS, Research and ADR forms pass the real va
       assert(Object.hasOwn(values, key), key);
       return values[key];
     });
-    if (type === "journal") {
-      assert(!/^status:|^execution:/m.test(text));
-      assert(!/^- Result: passed$/m.test(text));
-    } else {
-      assert.match(text, /^status: draft$/m);
-    }
+    assert.match(text, /^status: draft$/m);
     rendered.push([target, text]);
     await write(root, target, text);
   }

@@ -317,7 +317,7 @@ for (const [name, file, transform, code, status] of mutations) {
   });
 }
 
-void test("document types, YAML addresses and Journal V-ID; completed is not evidence", async (t) => {
+void test("completed plans preserve typed document references", async (t) => {
   const root = await project(t);
   await write(
     root,
@@ -336,12 +336,6 @@ void test("document types, YAML addresses and Journal V-ID; completed is not evi
     ),
   );
   await edit(root, planPath, (s) => s.replace("not_started", "completed"));
-  assert.match(run(["validate"], root).text, /E_STRUCTURE/);
-  await write(
-    root,
-    "viaferrata/changes/change-000042/journal.md",
-    '---\nid: change-000042/journal\ncreated: "2026-11-10"\nupdated: "2026-11-10"\n---\n# Журнал\n\n## Current State\nТестовая фикстура.\n\n## Significant Events\nПример.\n\n## Verification and Result\n\n### Verification\n\n#### V-1: Пример\n\n- Verifies:\n  - [change-000042/intent/AC-1]\n\n### Result\nЭто не реальное evidence.\n',
-  );
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
   assert.match(result.text, /Не проверены:.*evidence и завершение/);
@@ -560,16 +554,9 @@ void test("archive location and execution violations are independent", async (t)
   assert.match(duplicate.stderr, /E_ARCHIVE_STATE: \[archive-change-location\]/);
 });
 
-void test("merged placement rules retain specific Journal and ADR guidance", async (t) => {
+void test("ADR diagnostics identify the missing Confirmation subsection", async (t) => {
   const root = await project(t);
   const header = 'created: "2026-11-22"\nupdated: "2026-11-22"\n---\n';
-  await write(
-    root,
-    path.join(path.dirname(planPath), "journal.md"),
-    "---\nid: change-000042/journal\n" +
-      header +
-      "# Journal\n\n## Verification and Result\n\n### Result\n\n#### V-1: Экспорт\n",
-  );
   await write(
     root,
     "viaferrata/adr/export.md",
@@ -579,7 +566,6 @@ void test("merged placement rules retain specific Journal and ADR guidance", asy
   );
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
-  assert.match(result.stderr, /W_FORM: \[local-declaration-location\].*подразделе Verification/);
   assert.match(
     result.stderr,
     /W_FORM: \[required-sections\].*Confirmation внутри Decision Outcome/,
@@ -689,55 +675,6 @@ void test("supersedes cycles are independent of other incoming references", asyn
   assert.match(result.stderr, /\[relation-cycle\].*supersedes/);
   for (const id of ["srs-000007", "srs-000008", "srs-000009"]) {
     assert.ok(result.stderr.includes(id), result.stderr);
-  }
-});
-
-void test("verification coverage reports only missing explicit ACs and takes revision from their V", async (t) => {
-  const root = await project(t);
-  const second = "change-000042/intent/AC-2",
-    first = second.replace("AC-2", "AC-1");
-  await edit(
-    root,
-    intentPath,
-    (s) => s + "\n### AC-2: Вторая выборка\n\n- Verification: Проверить выгрузку.\n",
-  );
-  await edit(root, planPath, (s) => s.replace("not_started", "in_progress"));
-  const journal = planPath.replace("plan.md", "journal.md");
-  const header =
-    '---\nid: change-000042/journal\ncreated: "2026-11-23"\nupdated: "2026-11-23"\n---\n';
-  const body =
-    "# Проверки\n\n## Current State\n\n## Significant Events\n\n## Verification and Result\n\n### Verification\n\n" +
-    "```yaml\nchecks:\n  - subject: Общая проверка\n    outcome: passed\n    revision: другая редакция\n    source: CI\n```\n\n" +
-    "#### V-1: Первая проверка\n\n- Verifies:\n  - [" +
-    first +
-    "]\n- Revision: рабочая копия\n";
-  await write(root, journal, header + body);
-  for (const [toml, enabled] of [
-    ['profile="lite"', false],
-    ['profile="strict"', true],
-    ['profile="lite"\nrequired_checks=["verification-coverage"]', true],
-  ] as const) {
-    await write(root, "viaferrata.toml", toml);
-    const result = run(["validate"], root);
-    assert.equal(result.status, 0, result.text);
-    assert.equal(result.stderr.includes("W_VERIFICATION_COVERAGE"), enabled);
-    assert.equal(result.stderr.includes(second), enabled);
-    assert(!result.stderr.includes(first));
-  }
-  const validate = async () => validateProject(await loadConfig(root));
-  const revisions = async () =>
-    (await validate()).incoming
-      .get(first)
-      ?.filter((edge) => edge.kind === "Verifies")
-      .map((edge) => edge.revision);
-  assert.deepEqual(await revisions(), ["рабочая копия"]);
-  await edit(root, journal, (s) => s.replace("- Revision: рабочая копия", "  - [" + second + "]"));
-  assert.deepEqual(await revisions(), [null]);
-  assert(!(await validate()).diagnostics.some((d) => d.code === "W_VERIFICATION_COVERAGE"));
-  await write(root, journal, header + body);
-  for (const state of ["blocked", "completed", "not_started", "cancelled"]) {
-    await edit(root, planPath, (s) => s.replace(/^execution: .+$/m, "execution: " + state));
-    assert(!(await validate()).diagnostics.some((d) => d.code === "W_VERIFICATION_COVERAGE"));
   }
 });
 

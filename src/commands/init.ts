@@ -1,7 +1,4 @@
-import { randomUUID } from "node:crypto";
-import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { stringify } from "smol-toml";
@@ -9,60 +6,24 @@ import { stringify } from "smol-toml";
 import { findProjectRoot } from "../cli/project.ts";
 import { documentsRootSetting, parseConfig, type Config } from "../config.ts";
 import { CommandError, errorCode, errorMessage, isFileError } from "../diagnostics.ts";
-import { checkPath, writeAndClose } from "../filesystem.ts";
+import {
+  applyEdit,
+  readTarget,
+  unchanged,
+  type Edit,
+  type FileEditIO,
+  type FileState,
+} from "../file-edit.ts";
+import { checkPath } from "../filesystem.ts";
 import { instructionFiles, type InstructionFiles } from "../resources.ts";
 import { decode, agentsText, ignoreText } from "./init-text.ts";
 
-export interface InitIO {
-  lstat(file: string): Promise<Stats>;
-  readFile(file: string): Promise<Buffer>;
-  open(file: string, flags: string): Promise<Pick<FileHandle, "writeFile" | "close" | "chmod">>;
-  rename(from: string, to: string): Promise<void>;
-  link(from: string, to: string): Promise<void>;
-  unlink(file: string): Promise<void>;
-}
-
-interface FileState {
-  bytes: Buffer;
-  stat: Stats;
-}
-
-interface Edit {
-  file: string;
-  before: FileState | null;
-  after: Buffer;
-}
+export type InitIO = FileEditIO;
 
 export interface InitResult {
   config: Config;
   files: { file: string; action: "создан" | "дополнен" | "сохранён" }[];
   instructions: InstructionFiles;
-}
-
-async function readTarget(file: string, io: InitIO): Promise<FileState | null> {
-  let stat;
-  try {
-    stat = await io.lstat(file);
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") {
-      return null;
-    }
-
-    throw error;
-  }
-
-  if (stat.isSymbolicLink()) {
-    throw new CommandError(
-      "E_UNSUPPORTED",
-      "Симлинки не поддерживаются; используйте обычный файл.",
-      file,
-    );
-  }
-  if (!stat.isFile()) {
-    throw new CommandError("E_CONFLICT", "Нужен обычный файл; устраните конфликт типа пути.", file);
-  }
-
-  return { bytes: await io.readFile(file), stat };
 }
 
 async function checkDocumentDirectories(config: Config, io: InitIO) {
@@ -106,91 +67,6 @@ async function checkDocumentDirectories(config: Config, io: InitIO) {
         }
       }
     }
-  }
-}
-
-async function unchanged(edit: Edit, io: InitIO) {
-  const current = await readTarget(edit.file, io);
-  const old = edit.before;
-  if (old === null && current === null) {
-    return;
-  }
-
-  if (
-    old &&
-    current &&
-    old.bytes.equals(current.bytes) &&
-    old.stat.ino === current.stat.ino &&
-    old.stat.dev === current.stat.dev &&
-    old.stat.mtimeMs === current.stat.mtimeMs &&
-    old.stat.mode === current.stat.mode
-  ) {
-    return;
-  }
-
-  throw new CommandError(
-    "E_CONFLICT",
-    "Файл изменился после чтения; проверьте изменения и повторите init.",
-    edit.file,
-  );
-}
-
-async function applyEdit(edit: Edit, io: InitIO, completed: string[]) {
-  const temporary = path.join(path.dirname(edit.file), `.vf-init-${randomUUID()}.tmp`);
-  let opened = false;
-  let failure: { error: unknown } | undefined;
-
-  try {
-    const handle = await io.open(temporary, "wx");
-    opened = true;
-    await writeAndClose(handle, async () => {
-      await handle.writeFile(edit.after);
-      if (edit.before) {
-        await handle.chmod(edit.before.stat.mode & 0o777);
-      }
-    });
-
-    await unchanged(edit, io);
-    // Rename replaces only a previously checked file. Link publishes a new file exclusively.
-    if (edit.before) {
-      await io.rename(temporary, edit.file);
-      opened = false;
-    } else {
-      await io.link(temporary, edit.file);
-    }
-
-    completed.push(path.basename(edit.file));
-  } catch (error) {
-    failure = { error };
-  }
-
-  if (opened) {
-    try {
-      await io.unlink(temporary);
-    } catch (error) {
-      if (errorCode(error) !== "ENOENT") {
-        throw new CommandError(
-          isFileError(error) &&
-            (!failure ||
-              isFileError(failure.error) ||
-              (failure.error instanceof CommandError && failure.error.code !== "E_INTERNAL"))
-            ? "E_IO"
-            : "E_INTERNAL",
-          `Не удалось удалить временный файл: ${errorMessage(error)}; проверьте остаток и доступ к нему.${failure ? ` Предыдущая ошибка: ${errorMessage(failure.error)}.` : ""}`,
-          temporary,
-          {
-            cause: new AggregateError(
-              failure ? [failure.error, error] : [error],
-              "Ошибки операции и очистки",
-            ),
-          },
-        );
-      }
-    }
-  }
-
-  if (failure) {
-    throw failure.error;
   }
 }
 
@@ -251,7 +127,7 @@ export async function initProject(
     if (!existing && !profile) {
       throw new CommandError(
         "E_CONFIG",
-        "Выберите профиль: vf init --profile lite включает базовые проверки документов. vf init --profile strict дополнительно проверяет покрытие требований шагами Plan и критериев приёмки записями Journal в deep-задачах.",
+        "Выберите профиль: vf init --profile lite включает базовые проверки документов. vf init --profile strict дополнительно проверяет покрытие требований шагами Plan и критериев приёмки результатами проверок при завершении в deep-задачах.",
         currentFile,
       );
     }
@@ -311,7 +187,7 @@ export async function initProject(
       currentFile = edit.file;
       const same = edit.before?.bytes.equals(edit.after);
       if (!same) {
-        await applyEdit(edit, io, completed);
+        await applyEdit(edit, io, { command: "init", completed });
       }
 
       files.push({

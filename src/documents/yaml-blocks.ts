@@ -35,7 +35,7 @@ export function* markdownSections(nodes: readonly LocatedNode[]) {
   }
 }
 
-// Journal reads the Markdown code value. Spec also needs the final source newline
+// Delta fields need the final source newline
 // for literal scalars and precise offsets for diagnostics and references.
 export function parseYamlFence(block: YamlFence, markdown: string, content: "markdown" | "source") {
   const start = block.position.start.offset;

@@ -36,7 +36,7 @@ void test("init creates exactly three files and preserves bytes and mtime on rep
     assert(agents.includes(text), text);
   }
   assert(!agents.includes(root));
-  assert.doesNotMatch(agents, /viaferrata@\d|Intent\/Spec\/Plan|Journal|documents_root/);
+  assert.doesNotMatch(agents, /viaferrata@\d|Intent\/Spec\/Plan|documents_root/);
   assert(!agents.includes("change-000002"));
   const before = await snapshot(root);
   const second = run(["init"], root);
