@@ -156,7 +156,7 @@ void test(
     const beforeValidation = await snapshot(target);
     const checked = run(["validate"], consumerCwd, executable);
     assert.equal(checked.status, 0, checked.text);
-    assert.match(checked.text, /Полная поддержка lite\/strict отсутствует/);
+    assert.match(checked.stdout, /Изменённые пути Git проверяет vf scope --check/);
     assert.deepEqual(await snapshot(target), beforeValidation);
     const after = await snapshot(target);
     for (const name of Object.keys(original)) {

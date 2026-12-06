@@ -21,29 +21,35 @@ void test("init rejects control characters in the document root before writing",
   }
 });
 
-void test("init preserves a formatted AGENTS block and the legacy layout", async (t) => {
+void test("init replaces only the marked block and is idempotent on repeat", async (t) => {
   const root = await temporary(t);
   await initProject(root, "lite");
   const file = path.join(root, "AGENTS.md");
-  const original = await fs.readFile(file, "utf8");
-  const legacy = original.replace("<!-- viaferrata:begin -->\n\n", "<!-- viaferrata:begin -->\n");
-  const formatted = legacy.replace("<!-- viaferrata:begin -->\n", "<!-- viaferrata:begin -->\n\n");
-  for (const block of [formatted, legacy, `\uFEFF${formatted.replaceAll("\n", "\r\n")}`]) {
-    await fs.writeFile(file, block);
-    const before = await snapshot(root);
+  const current = (await fs.readFile(file, "utf8")).trimEnd();
+  for (const eol of ["\n", "\r\n"]) {
+    const before = "\uFEFF";
+    const after = eol + "Правила проекта";
+    const edited = ["<!-- viaferrata:begin -->", "Ручной текст", "<!-- viaferrata:end -->"].join(
+      eol,
+    );
+    await fs.writeFile(file, before + edited + after);
     await initProject(root);
-    assert.deepEqual(await snapshot(root), before);
+    assert.equal(await fs.readFile(file, "utf8"), before + current.replaceAll("\n", eol) + after);
+    const updated = await snapshot(root);
+    await initProject(root);
+    assert.deepEqual(await snapshot(root), updated);
   }
 });
 
 for (const change of [
-  (s: string) => s.replace("Прочитай", "Изменено вручную"),
   (s: string) => s.replace("<!-- viaferrata:end -->", ""),
   (s: string) => s + s,
   (s: string) => s.replace("<!-- viaferrata:begin -->", "prefix<!-- viaferrata:begin -->"),
-  (s: string) => s.replace("<!-- viaferrata:begin -->", "<!-- viaferrata:end -->"),
+  (s: string) => s.replace("<!-- viaferrata:begin -->", "<!-- viaferrata:begin -->inline"),
+  (s: string) => s.replace("<!-- viaferrata:end -->", "inline<!-- viaferrata:end -->"),
+  () => "<!-- viaferrata:end -->\n<!-- viaferrata:begin -->\n",
 ]) {
-  void test(`init refuses edited or malformed AGENTS block (${change.toString()})`, async (t) => {
+  void test(`init refuses malformed AGENTS block (${change.toString()})`, async (t) => {
     const root = await temporary(t);
     await initProject(root, "lite");
     const file = path.join(root, "AGENTS.md");

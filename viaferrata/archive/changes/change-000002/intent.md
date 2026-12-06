@@ -15,7 +15,7 @@ origin:
 
 ## Constraints
 
-Intent/Spec/Plan приняты; реализация выполняется в их границах. Journal ведётся с началом Implement. Завершённый change-000001 не переоткрывается.
+Intent/Spec/Plan приняты; реализация выполняется в их границах. Завершённый change-000001 не переоткрывается.
 
 Сохраняются TypeScript ESM, Node.js 24.x, npm и Linux. Нового runtime агентов, update, миграций, runner/evidence, контроля завершения, публикации и настройки второго реального проекта в задаче нет. Init не обещает полной поддержки lite/strict. Работы выполняются в текущем репозитории, испытания — в изолированных временных каталогах.
 
@@ -93,4 +93,4 @@ Init добавляет только необходимое правило дл�
 - Covers:
   - [change-000002/spec/R-6]
   - [change-000002/spec/R-7]
-- Verification: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `node bin/vf.ts --root . validate`, `git diff --check` и сверка tracked/untracked со scope; после реализации сохранить в Journal команды, среду, входы, фактические результаты и ограничения.
+- Verification: `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `node bin/vf.ts --root . validate`, `git diff --check` и сверка tracked/untracked со scope; после реализации сохранить команды, среду, входы, фактические результаты и ограничения.

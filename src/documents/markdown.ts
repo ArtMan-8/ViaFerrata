@@ -34,7 +34,6 @@ const expectedSection: Record<LocalType, string> = {
   DOD: "Definition of Done",
   W: "Steps",
   P: "Steps",
-  V: "Verification and Result",
 };
 
 export function parseDocumentBody(
@@ -98,9 +97,7 @@ export function parseDocumentBody(
   }
 
   let section = "";
-  let subsection = "";
   let wave: Wave | null = null;
-  const revisions = new Map<string, string>();
   const relationTargets = new Map<number, { key: string; owner: string }>();
   const containers: LocatedNode[] = [];
   let headingOwner: string | null = null;
@@ -133,29 +130,24 @@ export function parseDocumentBody(
     const offset = node.position.start.offset;
     if (node.type === "heading") {
       const title = plain(node);
-      if (node.depth <= 3 || (headingOwner?.startsWith("V-") && node.depth === 4)) {
+      if (node.depth <= 3) {
         headingOwner = null;
         step = null;
       }
 
       if (node.depth === 2) {
         section = title;
-        subsection = "";
         wave = null;
-      }
-
-      if (node.depth === 3) {
-        subsection = title;
       }
 
       // An ID presented entirely as inline code is an example, not a declaration.
       const first = node.children?.[0];
-      if (first?.type !== "text" || !/^(AC|R|S|DOD|W|P|V)-/.test(first.value)) {
+      if (first?.type !== "text" || !/^(AC|R|S|DOD|W|P)-/.test(first.value)) {
         continue;
       }
 
-      const m = /^(AC|R|S|DOD|W|P|V)-([1-9]\d*):\s+\S/.exec(title);
-      if (!m || node.depth !== (m[1] === "V" ? 4 : 3) || m[1] === "P") {
+      const m = /^(AC|R|S|DOD|W|P)-([1-9]\d*):\s+\S/.exec(title);
+      if (!m || node.depth !== 3 || m[1] === "P") {
         diagnostics.add(
           structureRules.localHeading,
           "Некорректное локальное объявление; исправьте ID, уровень или название.",
@@ -169,18 +161,7 @@ export function parseDocumentBody(
       const group = m[1] as LocalType;
       const id = `${group}-${m[2]}`;
       declare(id, node, group);
-      if (group === "V" && subsection !== "Verification") {
-        diagnostics.add(
-          structureRules.localDeclarationLocation,
-          "V должен находиться в подразделе Verification.",
-          offset,
-        );
-      }
-
-      if (
-        localTypes[documentType].includes(group) &&
-        (group !== "V" || subsection === "Verification")
-      ) {
+      if (localTypes[documentType].includes(group)) {
         headingOwner = id;
       }
 
@@ -202,14 +183,7 @@ export function parseDocumentBody(
       const parent = containers.at(-1);
       containers.push(node);
       const owner = parent && parent === step ? stepId : !parent ? headingOwner : null;
-      if (!parent && headingOwner?.startsWith("V-") && firstLine.startsWith("- Revision:")) {
-        const revision = plain(node).slice("Revision:".length).trim();
-        if (revision) {
-          revisions.set(headingOwner, revision);
-        }
-      }
-
-      const field = /^- (Covers|Verifies|Depends on):\s*$/.exec(firstLine);
+      const field = /^- (Covers|Depends on):\s*$/.exec(firstLine);
       if (field && (owner || !parent)) {
         for (const child of node.children) {
           if (child.type !== "list") {
@@ -372,7 +346,6 @@ export function parseDocumentBody(
         ...deltas.references,
       ],
       openSteps,
-      revisions,
       deltas: deltas.value,
     },
     diagnostics: [...diagnostics.items, ...deltas.diagnostics],

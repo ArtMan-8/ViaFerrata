@@ -1,9 +1,9 @@
 import type { Category } from "../config.ts";
 import type { Diagnostic } from "../diagnostics.ts";
 
-export type DocumentType = "intent" | "spec" | "plan" | "journal" | "srs" | "research" | "adr";
+export type DocumentType = "intent" | "spec" | "plan" | "srs" | "research" | "adr";
 
-export type LocalType = "AC" | "R" | "S" | "DOD" | "W" | "P" | "V";
+export type LocalType = "AC" | "R" | "S" | "DOD" | "W" | "P";
 
 export interface DocumentIdentity {
   id: string;
@@ -59,7 +59,6 @@ export interface RequirementDelta {
 
 export interface DocumentBody {
   readonly openSteps?: readonly string[];
-  readonly revisions?: ReadonlyMap<string, string>;
   readonly deltas?: readonly RequirementDelta[];
   readonly locals: ReadonlySet<string>;
   readonly references: readonly Reference[];

@@ -3,30 +3,6 @@ import { CommandError, errorCode } from "../diagnostics.ts";
 const begin = "<!-- viaferrata:begin -->";
 const end = "<!-- viaferrata:end -->";
 
-const previousAgentBlock = `${begin}
-
-## ViaFerrata
-
-Прочитай локальные правила проекта. Запусти используемый vf с --help и открой
-указанные инструкции и руководство форм из установленного пакета.
-Если vf отсутствует в PATH, используй путь к установленному bin.
-Прочитай viaferrata.toml; текущий комплект находится в <documents_root>/changes/,
-где documents_root по умолчанию — viaferrata. Выбери комплект по текущей задаче.
-До Implement согласуй Intent/Spec/Plan; с началом Implement веди Journal.
-Validate подтверждает только заявленную структуру, не согласование и завершение.
-${end}
-`;
-
-const versionedAgentBlock = previousAgentBlock.replace(
-  "Прочитай локальные правила проекта. Запусти используемый vf с --help и открой\n" +
-    "указанные инструкции и руководство форм из установленного пакета.\n" +
-    "Если vf отсутствует в PATH, используй путь к установленному bin.",
-  "Прочитай локальные правила проекта. Используй выбранный способ запуска:\n" +
-    "npx viaferrata@0.1.0 --help либо vf --help при глобальной установке.\n" +
-    "Открой указанные инструкции и руководство форм из установленного пакета.\n" +
-    "В новой сессии повтори help тем же способом; путь кеша npm не закрепляй.",
-);
-
 const agentBlock = `${begin}
 
 ## ViaFerrata
@@ -67,37 +43,28 @@ export function agentsText(original: string, file: string): string {
     return append(original, agentBlock);
   }
 
-  const normalized = original.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-  const start = normalized.indexOf(begin);
-  const finish = normalized.indexOf(end) + end.length;
-  const actual = normalized.slice(start, finish);
-  const knownBlock = [agentBlock, versionedAgentBlock, previousAgentBlock].some((block) => {
-    const expected = block.trimEnd();
-    return actual === expected || actual === expected.replace(`${begin}\n\n`, `${begin}\n`);
-  });
+  const start = original.indexOf(begin);
+  const finish = original.indexOf(end);
+  const before = original.slice(0, start);
+  const body = original.slice(start + begin.length, finish);
+  const after = original.slice(finish + end.length);
+  const eol = body.match(/^\r?\n/)?.[0];
   if (
-    starts === 1 &&
-    ends === 1 &&
-    (start === 0 || normalized[start - 1] === "\n") &&
-    (finish === normalized.length || normalized[finish] === "\n") &&
-    knownBlock
+    starts !== 1 ||
+    ends !== 1 ||
+    !eol ||
+    !body.endsWith("\n") ||
+    (before !== "" && before !== "\uFEFF" && !before.endsWith("\n")) ||
+    (after !== "" && !/^\r?\n/.test(after))
   ) {
-    if (actual.includes("с началом Implement веди Journal")) {
-      const from = original.indexOf(begin);
-      const to = original.indexOf(end) + end.length;
-      const eol = original.match(/\r?\n/)?.[0] ?? "\n";
-      return (
-        original.slice(0, from) + agentBlock.trimEnd().replaceAll("\n", eol) + original.slice(to)
-      );
-    }
-    return original;
+    throw new CommandError(
+      "E_CONFLICT",
+      "Проверьте границы блока ViaFerrata: нужны один начальный и один конечный маркер на отдельных строках в этом порядке.",
+      file,
+    );
   }
 
-  throw new CommandError(
-    "E_CONFLICT",
-    "Блок ViaFerrata изменён или повреждён; проверьте различие, вынесите дополнения за его границы либо согласуйте восстановление блока.",
-    file,
-  );
+  return before + agentBlock.trimEnd().replaceAll("\n", eol) + after;
 }
 
 export function ignoreText(original: string, file: string): string {

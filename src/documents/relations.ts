@@ -17,10 +17,6 @@ function allowed(source: string, ref: Reference, target: AddressIdentity): boole
       return owner === "R" && target.type === "srs" && local === "R";
     case "Depends on":
       return owner === "P" && local === "P" && target.document === source;
-    case "Verifies":
-      return (
-        owner === "V" && (["AC", "R", "S", "DOD"].includes(local ?? "") || target.type === "adr")
-      );
     case "Covers":
       if (owner === "P") {
         return ["AC", "R", "S", "DOD"].includes(local ?? "");
@@ -86,7 +82,6 @@ function cycles(graph: ReadonlyMap<string, Edge[]>): Diagnostic[] {
 export interface IncomingRelation {
   source: string;
   kind: string;
-  revision?: string | null;
 }
 
 export function indexRelations(documents: readonly ParsedDocument[]) {
@@ -140,14 +135,7 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
       }
 
       const incomingEdges = incoming.get(ref.value) ?? [];
-      incomingEdges.push({
-        source,
-        kind: ref.key,
-        ...(ref.key === "Verifies"
-          ? { revision: doc.body?.revisions?.get(ref.owner ?? "") ?? null }
-          : {}),
-      });
-
+      incomingEdges.push({ source, kind: ref.key });
       incoming.set(ref.value, incomingEdges);
       if (ref.key === "Depends on" || ref.key === "supersedes") {
         const graph = ref.key === "Depends on" ? dependencies : replacements;

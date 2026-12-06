@@ -210,7 +210,7 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
   }
 
   for (const key of ["status", "execution"]) {
-    const required = key === "status" ? type !== "journal" : type === "plan";
+    const required = key === "status" || type === "plan";
     const value = front.value.fields[key];
     if (!required && value !== undefined) {
       field(key, metadataRules.stateFields, `${key} не разрешён для ${type}; удалите поле.`);
