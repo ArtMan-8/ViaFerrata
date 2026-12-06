@@ -307,14 +307,6 @@ export async function completeChange(
     );
   }
 
-  if (bundle.has("journal")) {
-    throw new CommandError(
-      "E_COMPLETION_BLOCKED",
-      "Завершите начатую задачу прежней версией CLI перед обновлением.",
-      plan.file,
-    );
-  }
-
   for (const doc of [plan, intent, spec]) {
     const status = doc.metadata?.fields.status;
     if (status !== "approved") {

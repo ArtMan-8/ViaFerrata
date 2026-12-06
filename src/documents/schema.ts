@@ -3,7 +3,7 @@ import type { DocumentType, DocumentIdentity, AddressIdentity } from "./types.ts
 export const requiredChangeTypes = ["intent", "spec", "plan"] as const;
 
 export const documentPattern =
-  /^(?:change-(\d{6})\/(intent|spec|plan|journal)|(srs|research|adr)-(\d{6}))$/;
+  /^(?:change-(\d{6})\/(intent|spec|plan)|(srs|research|adr)-(\d{6}))$/;
 
 export function identity(id: unknown): DocumentIdentity | null {
   if (typeof id !== "string") {
@@ -26,7 +26,6 @@ export const localTypes: Record<DocumentType, readonly string[]> = {
   intent: ["AC"],
   spec: ["R", "S", "DOD"],
   plan: ["W", "P"],
-  journal: ["V"],
   srs: ["R", "S"],
   research: [],
   adr: [],
@@ -49,7 +48,7 @@ export function addressIdentity(value: unknown): AddressIdentity | null {
   const at = value.lastIndexOf("/");
   const parent = identity(value.slice(0, at));
   const local = value.slice(at + 1);
-  const m = /^(AC|R|S|DOD|W|P|V)-[1-9]\d*$/.exec(local);
+  const m = /^(AC|R|S|DOD|W|P)-[1-9]\d*$/.exec(local);
   if (!parent || !m || !localTypes[parent.type].includes(m[1])) {
     return null;
   }
@@ -65,7 +64,6 @@ export const requiredHeadings: Record<DocumentType, readonly string[]> = {
   intent: ["Goal", "Constraints", "Context", "Acceptance Criteria"],
   spec: ["Change Boundaries", "Requirements", "Definition of Done"],
   plan: ["Steps"],
-  journal: ["Current State", "Significant Events", "Verification and Result"],
   srs: ["Purpose and Boundaries", "System Overview", "Requirements", "Verification"],
   research: [
     "Research Question",

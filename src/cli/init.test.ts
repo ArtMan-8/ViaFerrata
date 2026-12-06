@@ -25,7 +25,10 @@ void test("init creates exactly three files and preserves bytes and mtime on rep
   assert.equal(first.status, 0, first.text);
   assert.match(first.stdout, /Подключение подготовлено/);
   assert.match(first.stdout, /Профиль: lite/);
-  assert.match(first.stdout, /не подтверждает согласование/);
+  assert.match(
+    first.stdout,
+    /не подтверждает согласование или завершение задачи\. Профиль strict включает дополнительные проверки для deep-задач/,
+  );
   assert.match(first.stdout, /tracked данные требуют отдельного решения/);
   assert.equal(first.stderr, "");
   assert.deepEqual((await fs.readdir(root)).sort(), [".gitignore", "AGENTS.md", "viaferrata.toml"]);

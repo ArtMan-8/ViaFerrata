@@ -150,6 +150,7 @@ for (const fixture of cases) {
     }
     const result = run(["validate"], root);
     assert.equal(result.status, fixture.exitCode, result.text);
+    assert.match(result.stdout, /vf validate проверяет структуру документов и связи между ними/);
     for (const expected of [...fixture.errors, ...fixture.warnings]) {
       assert(
         result.text
@@ -164,7 +165,7 @@ for (const fixture of cases) {
     assert(!result.text.includes("at Module"), result.text);
     if (fixture.name === "strict-structural-only") {
       assert.match(result.text, /Профиль: strict/);
-      assert.match(result.text, /Полная поддержка lite\/strict отсутствует/);
+      assert.match(result.stdout, /Включено правило plan-requirement-coverage/);
     }
   });
 }
@@ -338,7 +339,8 @@ void test("completed plans preserve typed document references", async (t) => {
   await edit(root, planPath, (s) => s.replace("not_started", "completed"));
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
-  assert.match(result.text, /Не проверены:.*evidence и завершение/);
+  assert.match(result.stdout, /не подтверждает согласование человеком и не запускает тесты/);
+  assert.match(result.stdout, /условия завершения задачи — vf complete/);
 });
 
 void test("wrong YAML target type and a missing standalone document are diagnosed", async (t) => {
