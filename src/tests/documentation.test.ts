@@ -31,7 +31,7 @@ void test("repository documentation links resolve within this repository", async
       }
     }
   }
-  for (const directory of ["docs", "instructions", "templates", "viaferrata"]) {
+  for (const directory of ["docs", "instructions", "skills", "templates", "viaferrata"]) {
     await walk(directory);
   }
   await assertLocalLinks(repo, files);
