@@ -21,6 +21,7 @@ import {
   installPackage,
   installTarball,
   inspectTarball,
+  skillNames,
   verifyInstallation,
 } from "./package-helpers.ts";
 
@@ -335,7 +336,16 @@ async function verifyLaunchModes(temp: string, tarball: string) {
     const help = ok(["--help"]);
     const resource = help.match(/^Инструкции: (.+)$/m)?.[1];
     assert(resource, help);
-    assert((await fs.readFile(resource, "utf8")).length > 0);
+    const workflow = await fs.readFile(resource, "utf8");
+    assert(workflow.includes("(../skills/README.md)"), "Workflow must link to the installed guide");
+    const skillsDir = path.resolve(path.dirname(resource), "../skills");
+    const guide = await fs.readFile(path.join(skillsDir, "README.md"), "utf8");
+    for (const name of skillNames) {
+      const entry = `${name}/SKILL.md`;
+      assert(guide.includes(`(${entry})`), `Missing skill link: ${entry}`);
+      const skill = await fs.readFile(path.join(skillsDir, entry), "utf8");
+      assert(skill.trim().length > 0, entry);
+    }
     const templates = help.match(/^Руководство форм: (.+)$/m)?.[1];
     assert(templates, help);
     assert((await fs.readFile(templates, "utf8")).length > 0);

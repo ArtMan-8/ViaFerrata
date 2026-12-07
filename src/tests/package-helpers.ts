@@ -13,6 +13,8 @@ import {
   write,
 } from "./helpers.ts";
 
+export const skillNames = ["vf-explore", "vf-clarify", "vf-prepare-change"];
+
 export function execute(
   program: string,
   args: string[],
@@ -60,6 +62,7 @@ export async function packagingSource(t: TestContext) {
     "tsconfig.build.json",
     "templates",
     "instructions",
+    "skills",
     "CHANGELOG.md",
     "README.md",
     "LICENSE",
@@ -131,6 +134,8 @@ async function checkPackageContents(json: string) {
     "templates/README.md",
     "instructions/workflow.md",
     "instructions/sync-and-archive.md",
+    "skills/README.md",
+    ...skillNames.map((skill) => `skills/${skill}/SKILL.md`),
     "CHANGELOG.md",
     "README.md",
     "package.json",
@@ -141,7 +146,7 @@ async function checkPackageContents(json: string) {
 
   assert(
     names.every((n) =>
-      /^(dist\/(?:bin|src)\/(?:[^/]+\/)*[^/]+\.js$|templates\/|instructions\/|CHANGELOG\.md$|README\.md$|LICENSE$|package\.json$)/.test(
+      /^(dist\/(?:bin|src)\/(?:[^/]+\/)*[^/]+\.js$|templates\/|instructions\/|skills\/|CHANGELOG\.md$|README\.md$|LICENSE$|package\.json$)/.test(
         n,
       ),
     ),

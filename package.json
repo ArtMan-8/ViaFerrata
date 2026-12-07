@@ -1,7 +1,7 @@
 {
   "name": "viaferrata",
   "version": "0.2.0",
-  "description": "Instructions, document templates, and CLI for intent-driven and spec-driven development (SDD) with AI agents",
+  "description": "Agent skills, instructions, document templates, and CLI for intent-driven and spec-driven development (SDD) with AI agents",
   "keywords": [
     "ViaFerrata",
     "ai",
@@ -22,6 +22,7 @@
     "dist",
     "templates",
     "instructions",
+    "skills",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
