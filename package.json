@@ -1,12 +1,13 @@
 {
   "name": "viaferrata",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agent skills, instructions, document templates, and CLI for intent-driven and spec-driven development (SDD) with AI agents",
   "keywords": [
     "ViaFerrata",
     "ai",
     "cli",
-    "sdd"
+    "sdd",
+    "skills"
   ],
   "homepage": "https://github.com/ArtMan-8/ViaFerrata#readme",
   "license": "MIT",
