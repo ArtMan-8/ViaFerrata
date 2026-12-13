@@ -64,6 +64,8 @@ export interface Criterion {
 }
 
 export interface DocumentBody {
+  readonly title: string;
+  readonly sections: ReadonlyMap<string, { title: string; text: string }>;
   readonly criteria?: ReadonlyMap<string, Criterion>;
   readonly openSteps?: readonly string[];
   readonly deltas?: readonly RequirementDelta[];

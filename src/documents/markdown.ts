@@ -45,6 +45,7 @@ export function parseDocumentBody(
   const documentType = metadata.identity.type;
   const locals = new Set<string>();
   const references: Reference[] = [];
+  const sections = new Map<string, { title: string; text: string }>();
 
   const source =
     input.raw.slice(0, metadata.bodyOffset).replace(/[^\r\n]/g, " ") +
@@ -164,6 +165,15 @@ export function parseDocumentBody(
       declare(id, node, group);
       if (localTypes[documentType].includes(group)) {
         headingOwner = id;
+      }
+
+      if (documentType === "srs" && (group === "R" || group === "S")) {
+        const end = headings.find((h) => h.depth <= 3 && h.position.start.offset > offset)?.position
+          .start.offset;
+        sections.set(id, {
+          title: title.slice(id.length + 1).trim(),
+          text: source.slice(node.position.end.offset, end).replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, ""),
+        });
       }
 
       if (group === "AC") {
@@ -351,6 +361,8 @@ export function parseDocumentBody(
 
   return {
     value: {
+      title: h1[0] ? plain(h1[0]) : "",
+      sections,
       locals,
       criteria,
       references: [

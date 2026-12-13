@@ -13,8 +13,10 @@ import type { ParsedDocument, DocumentIndex } from "../documents/types.ts";
 import { archiveRules } from "../rules/archive.ts";
 import { coverageRules } from "../rules/coverage.ts";
 import { identityRules } from "../rules/identity.ts";
+import { compareDeltas } from "./current.ts";
 
 export interface ValidationResult {
+  deltas: ReturnType<typeof compareDeltas>;
   documents: ParsedDocument[];
   index: DocumentIndex<ParsedDocument>;
   incoming: Incoming;
@@ -181,6 +183,8 @@ export async function validateProject(config: Config): Promise<ValidationResult>
 
   const indexed = buildDocumentIndex(documents, discovered.value.changeDirectories);
   const relations = indexRelations(documents);
+  const deltas = compareDeltas(indexed.value);
+  diagnostics.push(...deltas.diagnostics);
   diagnostics.push(
     ...indexed.diagnostics,
     ...validateBundles(indexed.value, path.relative(config.root, config.directories.changes)),
@@ -195,6 +199,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
   return {
     documents,
     index: indexed.value,
+    deltas,
     incoming: relations.incoming,
     diagnostics: sortDiagnostics(diagnostics),
   };

@@ -101,6 +101,34 @@ void test(
     assert.equal(drafts.status, 1, drafts.text);
     assert.deepEqual([...new Set(drafts.stderr.match(/\bE_[A-Z_]+\b/g))], ["E_DRAFT_PLACEHOLDER"]);
 
+    const nestedDocs = path.join(custom, "project/docs/specs");
+    await write(
+      nestedDocs,
+      "export.md",
+      [
+        "---",
+        "id: srs-000002",
+        "status: approved",
+        'created: "2026-12-13"',
+        'updated: "2026-12-13"',
+        "---",
+        "# Экспорт",
+        "",
+        "## Purpose and Boundaries",
+        "",
+        "## Requirements",
+        "",
+        "### R-1: Лимит",
+        "",
+        "До 100 записей.",
+      ].join("\n"),
+    );
+    const beforeCurrent = await snapshot(custom);
+    assert.match(command(executable, ["current"], nestedDocs), /srs-000002.*export.md/);
+    assert.match(command(executable, ["current", "srs-000002"], nestedDocs), /R-1.*Лимит/);
+    assert.match(command(executable, ["current", "srs-000002/R-1"], nestedDocs), /До 100 записей/);
+    assert.deepEqual(await snapshot(custom), beforeCurrent);
+
     const target = path.join(temp, "consumer");
     await write(target, "notes.txt", "Ручной текст проекта\n");
     await write(target, "README.md", "Описание проекта\n");

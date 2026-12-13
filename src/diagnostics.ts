@@ -18,6 +18,7 @@ export type DiagnosticCode =
   | "E_YAML"
   | "E_ID"
   | "E_FIELD"
+  | "W_DELTA_CONFLICT"
   | "W_FORM"
   | "W_ARCHIVE_REFERENCE"
   | "W_HISTORICAL_REVISION"

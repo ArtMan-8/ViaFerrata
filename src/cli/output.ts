@@ -14,7 +14,8 @@ vf --help
 vf --version
 ${commandHelp}
 
-new/validate ищут ближайший viaferrata.toml вверх от cwd; неверная конфигурация останавливает поиск.
+new, current, validate, scope и complete ищут ближайший viaferrata.toml вверх от cwd. Ошибка конфигурации останавливает поиск.
+current показывает принятые SRS, требования, связанные сценарии и рабочие дельты.
 Для scope укажите ровно один флаг.
 --check сверяет маски Spec с принятыми и проверяет изменённые пути Git.
 --digest выводит сумму масок рабочей Spec.
