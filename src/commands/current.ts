@@ -26,6 +26,7 @@ function normalize(text?: string) {
 }
 
 export function compareDeltas(index: Index) {
+  const workingSpecs = new Set<string>();
   const working: WorkingDelta[] = [];
   for (const [change, bundle] of index.bundles) {
     const spec = bundle.get("spec");
@@ -36,6 +37,7 @@ export function compareDeltas(index: Index) {
       continue;
     }
 
+    workingSpecs.add(spec.file);
     for (const delta of spec.body?.deltas ?? []) {
       working.push({ spec, change, execution, delta });
     }
@@ -80,7 +82,13 @@ export function compareDeltas(index: Index) {
     }
   }
 
-  return { rows, diagnostics };
+  return { rows, diagnostics, workingSpecs };
+}
+
+export function currentWarnings({ diagnostics, deltas }: ValidationResult) {
+  return diagnostics.filter(
+    (item) => item.ruleId === deltaRules.requirementDelta.id && deltas.workingSpecs.has(item.file),
+  );
 }
 
 export function currentReport(

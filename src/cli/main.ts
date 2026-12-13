@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { completeChange } from "../commands/complete.ts";
-import { currentReport } from "../commands/current.ts";
+import { currentReport, currentWarnings } from "../commands/current.ts";
 import { initProject } from "../commands/init.ts";
 import { createDraft } from "../commands/new.ts";
 import { checkScope } from "../commands/scope.ts";
@@ -133,6 +133,15 @@ export async function main(
 
     const result = await validateProject(config);
     if (args.command === "current") {
+      const warnings = currentWarnings(result);
+      for (const warning of warnings) {
+        output.error(formatDiagnostic(warning));
+      }
+
+      if (warnings.length) {
+        output.error("Список рабочих дельт проекта может быть неполным. Проверьте указанные Spec.");
+      }
+
       output.log(currentReport(result, args.target));
       return 0;
     }

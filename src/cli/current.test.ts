@@ -134,6 +134,33 @@ async function change(
 }
 
 for (const profile of ["lite", "strict"]) {
+  void test(`current warns about omitted deltas in ${profile}`, async (t) => {
+    const root = await project(t, false);
+    await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
+    await write(root, "viaferrata/specs/export.md", srs(id, "### R-1: Лимит\n\nДо 100."));
+    const modify = `operation: modify\nchanges: ${first}\nbefore: До 100.\nafter: До 150.`;
+    const add = `operation: add\nchanges: ${second}\nafter: Фон.`;
+    const extra = `operation: add\nchanges: ${id}/R-3\nafter: Очередь.`;
+    const repeated = add + "\n```\n\n```yaml\n" + extra;
+    await change(root, 1, "completed", [modify, repeated]);
+    await change(root, 2, "cancelled", [repeated]);
+    await change(root, 3, "completed", [repeated], true);
+    const before = await snapshot(root);
+    for (const args of [[], [id], [first]]) {
+      const { stdout, stderr } = success(root, "current", ...args);
+      assert.match(stdout, /change-000001.*modify/);
+      assert.doesNotMatch(stdout, /W_FORM|\badd\b/);
+      assert.match(stderr, /change-000001[/\\]spec.md:\d+:\d+ W_FORM: \[requirement-delta\]/);
+      assert.match(stderr, /может быть неполным/);
+      assert.doesNotMatch(stderr, /change-00000[23]/);
+    }
+    assert.deepEqual(await snapshot(root), before);
+    await change(root, 1, "completed", [modify, add, extra]);
+    const fixed = success(root, "current");
+    assert.equal(fixed.stderr, "");
+    assert.equal(fixed.stdout.match(/ — change-000001 /g)?.length, 3);
+  });
+
   void test(`current and validate compare each delta independently in ${profile}`, async (t) => {
     const root = await project(t, false);
     await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
