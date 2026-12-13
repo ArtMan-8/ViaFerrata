@@ -13,6 +13,7 @@ import {
 } from "./markdown-nodes.ts";
 import { requiredHeadings, localTypes } from "./schema.ts";
 import type {
+  Criterion,
   LocalType,
   DocumentSource,
   DocumentMetadata,
@@ -268,6 +269,7 @@ export function parseDocumentBody(
     references.push(...textReferences(rawText, offset));
   }
 
+  const criteria = new Map<string, Criterion>();
   if (documentType === "intent") {
     if (!ac.length) {
       diagnostics.add(structureRules.intentCriteria, "Требуется хотя бы один AC с Verification.");
@@ -279,17 +281,26 @@ export function parseDocumentBody(
           (n) => n.position.start.offset > item.node.position.start.offset && n.depth <= 3,
         )?.position.start.offset ?? source.length;
 
-      const hasVerification = events.some(
-        (n) =>
-          n.type === "listItem" &&
-          n.position.start.offset > item.node.position.start.offset &&
-          n.position.start.offset < end &&
-          /^- Verification:\s+\S/.test(
-            source.slice(n.position.start.offset, n.position.end.offset),
-          ),
-      );
+      const texts = events
+        .filter(
+          (n) =>
+            n.type === "listItem" &&
+            n.position.start.offset > item.node.position.start.offset &&
+            n.position.start.offset < end,
+        )
+        .map((n) => source.slice(n.position.start.offset, n.position.end.offset))
+        .filter((text) => text.startsWith("- Verification:"))
+        .map((text) => /^- Verification:\s+(\S[\s\S]*)/.exec(text)?.[1]);
 
-      if (!hasVerification) {
+      criteria.set(item.id, {
+        title: plain(item.node)
+          .slice(item.id.length + 1)
+          .trim(),
+        line: item.node.position.start.line,
+        verification: texts.length === 1 ? texts[0] : undefined,
+      });
+
+      if (!texts.some(Boolean)) {
         diagnostics.add(
           structureRules.criterionVerification,
           `${item.id} требует непустой Verification; укажите способ проверки.`,
@@ -341,6 +352,7 @@ export function parseDocumentBody(
   return {
     value: {
       locals,
+      criteria,
       references: [
         ...references.map((ref) => ({ ...ref, ...relationTargets.get(ref.offset) })),
         ...deltas.references,

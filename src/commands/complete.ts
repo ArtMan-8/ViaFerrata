@@ -107,6 +107,28 @@ function successful(record: Record<string, unknown>) {
   return record.outcome === "passed" && string(record.source) && string(record.revision);
 }
 
+function excerpt(value: string) {
+  const text = value.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+  return text.length > 200 ? text.slice(0, 200) + "…" : text;
+}
+
+function checkFailure(matches: Record<string, unknown>[]) {
+  if (!matches.length) {
+    return "нет записи. Выполните проверку или укажите применимый результат.";
+  }
+
+  if (matches.length > 1) {
+    return "несколько записей. Сверьте результаты и оставьте одну актуальную запись.";
+  }
+
+  const [record] = matches;
+  if (record.outcome !== "passed") {
+    return `исход «${excerpt(String(record.outcome))}». Выясните причину и повторите проверку.`;
+  }
+
+  return "неизвестна редакция. Установите проверенные входы или повторите проверку.";
+}
+
 function verifyReport(
   input: ChangeInput,
   checks: string[],
@@ -143,12 +165,12 @@ function verifyReport(
     }
   }
 
-  for (const subject of checks) {
+  for (const [index, subject] of checks.entries()) {
     const matches = records.filter((record) => record.subject === subject);
     if (matches.length !== 1 || !successful(matches[0])) {
       throw new CommandError(
         "E_COMPLETION_BLOCKED",
-        "Для " + subject + " требуется один текущий результат passed с источником и редакцией.",
+        `Для проверки №${index + 1} в completion_checks («${excerpt(subject)}») ${checkFailure(matches)}`,
         input.file,
       );
     }
@@ -168,9 +190,14 @@ function verifyReport(
         (row) => successful(row) && Array.isArray(row.verifies) && row.verifies.includes(ac),
       )
     ) {
+      const criterion = intent.body!.criteria?.get(ac);
+      const title = criterion ? ": " + excerpt(criterion.title) : "";
+      const hint = criterion?.verification
+        ? "Verification: " + excerpt(criterion.verification)
+        : `См. ${intent.file}:${criterion?.line ?? 1}`;
       throw new CommandError(
         coverageRules.verificationCoverage,
-        "Нет успешной проверки для " + ac,
+        `Нет успешной проверки для ${ac}${title}. ${hint}\nСопоставьте ожидаемый результат с фактическим. Выполните недостающую проверку и укажите в verifies только подтверждённые критерии.`,
         input.file,
       );
     }

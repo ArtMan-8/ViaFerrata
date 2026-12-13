@@ -57,7 +57,14 @@ export interface RequirementDelta {
   readonly after?: string;
 }
 
+export interface Criterion {
+  readonly title: string;
+  readonly line: number;
+  readonly verification?: string;
+}
+
 export interface DocumentBody {
+  readonly criteria?: ReadonlyMap<string, Criterion>;
   readonly openSteps?: readonly string[];
   readonly deltas?: readonly RequirementDelta[];
   readonly locals: ReadonlySet<string>;

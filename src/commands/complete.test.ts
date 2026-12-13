@@ -65,19 +65,63 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
   for (const [before, after, reason] of [
-    ["subject: test", "subject: build", /E_COMPLETION_BLOCKED:.*test/],
-    ["outcome: passed", "outcome: blocked", /test/],
-    ["outcome: passed", "outcome: failed", /test/],
-    ["revision: inputs", "revision: null", /test/],
-    ["verifies: [AC-1]", "verifies: []", /AC-1/],
+    [
+      "subject: test",
+      "subject: build",
+      /E_COMPLETION_BLOCKED:.*№1 в completion_checks.*test.*нет записи/,
+    ],
+    [
+      "checks:",
+      "checks:\n  - {subject: test, outcome: passed, source: CI, revision: inputs}",
+      /test.*несколько записей/,
+    ],
+    ["outcome: passed", "outcome: blocked", /test.*blocked/],
+    ["outcome: passed", "outcome: failed", /test.*failed/],
+    ["revision: inputs", "revision: null", /test.*неизвестна редакция/],
+    ["source: CI", 'source: ""', /E_FIELD/],
+    [
+      "verifies: [AC-1]",
+      "verifies: []",
+      /checks.yaml.*E_COMPLETION_BLOCKED:.*verification-coverage.*AC-1.*Заголовок пустой выгрузки.*выполнить экспорт/,
+    ],
     ["verifies: [AC-1]", "verifies: [AC-2]", /E_FIELD/],
   ] as const) {
     await write(root, results, report.replace(before, after));
     const result = cli();
-    assert.notEqual(result.status, 0, result.text);
+    assert.equal(result.status, 2, result.text);
     assert.match(result.stderr, reason);
+    assert.equal(
+      await fs.readFile(path.join(root, results), "utf8"),
+      report.replace(before, after),
+    );
     assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   }
+  await write(root, results, report);
+  const intentPath = dir + "intent.md";
+  const intent = await fs.readFile(path.join(root, intentPath), "utf8");
+  const second = intent + "\n### AC-2: Порядок колонок\n\n";
+  const example = "\n```md\n- Verification: пример\n```\n";
+  for (const details of ["", "- Verification: один\n- Verification: два\n"]) {
+    await write(root, intentPath, second + details + example);
+    const failure = cli();
+    assert.equal(failure.status, 2);
+    assert.match(failure.stderr, /AC-2.*intent\.md:\d+/);
+    assert.doesNotMatch(failure.stderr, /пример|Verification: один|Verification: два/);
+  }
+  await write(
+    root,
+    intentPath,
+    second + "- Verification: сверить id\u001b[31m " + "x".repeat(500) + example,
+  );
+  const failure = cli();
+  assert.match(failure.stderr, /AC-2.*Порядок колонок.*сверить id.*…/);
+  assert.doesNotMatch(failure.stderr, /пример|x{300}/);
+  assert.ok(!failure.stderr.includes("\u001b"));
+  await write(root, results, report.replace("[AC-1]", "[AC-1, AC-2]"));
+  const both = cli();
+  assert.equal(both.status, 0, both.text);
+  await write(root, dir + "plan.md", plan);
+  await write(root, intentPath, intent);
   await write(root, results, report);
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test]", "completion_checks: ["),
@@ -252,7 +296,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
     "viaferrata.toml",
     'profile = "lite"\nrequired_checks = ["verification-coverage"]\n',
   );
-  assert.match(cli().stderr, /AC-1/);
+  assert.match(cli().stderr, /AC-1.*Заголовок пустой выгрузки/);
   await write(root, "viaferrata.toml", 'profile = "lite"\n');
   const lite = cli();
   assert.equal(lite.status, 0, lite.text);
