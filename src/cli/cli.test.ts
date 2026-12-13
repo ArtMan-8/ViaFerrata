@@ -46,7 +46,23 @@ void test("new and validate discover the nearest project and never skip invalid 
   const child = path.join(root, "child with spaces", "deeper");
   await fs.mkdir(child, { recursive: true });
   assert.equal(run(["validate"], child).status, 0);
-  assert.equal(run(["new", "change", "Задача"], child).status, 0);
+  const created = run(["new", "change", "Задача"], child);
+  assert.equal(created.status, 0, created.text);
+  assert.equal(created.stderr, "");
+  const [summary, location, ...hint] = created.stdout.split("\n");
+  assert.equal(
+    summary,
+    "Создан change-000001: intent.md, spec.md, plan.md. Черновик требует заполнения.",
+  );
+  assert.equal(location, path.join("viaferrata", "changes", "change-000001"));
+  assert.match(
+    hint.join(" "),
+    /draft.*Spec.*scope.*completion_checks.*Definition of Done.*владельцу.*после согласования.*vf scope change-000001 --record/,
+  );
+  const digest = run(["scope", "change-000001", "--digest"], child);
+  assert.equal(digest.status, 0, digest.text);
+  assert.equal(digest.stderr, "");
+  assert.equal(digest.stdout, "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\n");
   assert((await fs.stat(path.join(root, "viaferrata/changes/change-000001/intent.md"))).isFile());
   const before = await snapshot(path.join(root, "viaferrata"));
   await write(path.dirname(child), "viaferrata.toml", "profile = [");

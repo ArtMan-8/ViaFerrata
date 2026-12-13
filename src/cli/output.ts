@@ -55,7 +55,10 @@ export function createdReport(config: Config, id: string, destination: string): 
     return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}`;
   }
 
-  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.\n${relative}`;
+  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
+${relative}
+Статус: draft. В Spec укажите scope в метаданных и completion_checks в разделе Definition of Done.
+Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {

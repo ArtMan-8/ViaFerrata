@@ -77,6 +77,7 @@ void test(
       const startDate = new Date().toISOString().slice(0, 10);
       const report = command(executable, ["new", type, "Custom *root*"], custom);
       const endDate = new Date().toISOString().slice(0, 10);
+      assert.equal(report.includes("completion_checks"), type === "change");
       assert(report.includes(path.join("project/docs", dir, type === "change" ? id : id + ".md")));
       for (const form of forms) {
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
