@@ -53,7 +53,11 @@ export async function readChangeInput(
     return { file, data };
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
-      throw new CommandError("E_DOCUMENT_NOT_FOUND", "Восстановите входные данные задачи.", file);
+      const message =
+        name === "approval"
+          ? `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи восстановите исходную базу и принятые условия в approval.yaml.`
+          : "Восстановите входные данные задачи.";
+      throw new CommandError("E_DOCUMENT_NOT_FOUND", message, file);
     }
 
     if (isFileError(error) || errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") {

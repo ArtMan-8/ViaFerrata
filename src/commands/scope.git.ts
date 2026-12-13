@@ -105,7 +105,7 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
     checked++;
     if (unsupported || !allowed(name)) {
       problems.push(
-        `${layer}: ${JSON.stringify(name)} — ${unsupported ? "неподдерживаемый объект или конфликт; разберите его отдельно" : "путь вне scope; сверьте изменение и согласуйте дельту перед продолжением"}.`,
+        `${layer}: ${JSON.stringify(name)} — ${unsupported ? "неподдерживаемый объект или конфликт. Разберите его отдельно" : "путь вне scope"}.`,
       );
     }
   }
@@ -155,6 +155,9 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
   }
 
   if (problems.length) {
+    problems.push(
+      "Сохраните файлы и индекс без изменений. Сверьте текущий diff с исходным. Отделите независимые правки, сохранив чужие изменения. Если для задачи нужны дополнительные пути, согласуйте их.",
+    );
     throw new CommandError("E_SCOPE", problems.join("\n"), root);
   }
 

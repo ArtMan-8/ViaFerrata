@@ -180,7 +180,7 @@ export async function checkScope(
   if (acceptedDigest !== digest) {
     throw new CommandError(
       "E_SCOPE",
-      "Сумма scope расходится с согласованными масками. Восстановите принятую область или согласуйте дельту.",
+      "Контрольная сумма масок scope из Spec не совпадает с суммой в approval.yaml. Сверьте маски с принятым решением до повторной записи.",
       input.file,
     );
   }
