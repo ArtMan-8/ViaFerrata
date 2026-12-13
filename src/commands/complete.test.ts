@@ -230,7 +230,8 @@ void test("complete evaluates the working change, preserves rejected plans and s
     await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
     plan.replace("'in_progress'", "completed"),
   );
-  assert.match(cli().stdout, /уже completed/);
+  assert.equal(result.stdout.trim(), change + ": completed.");
+  assert.equal(cli().stdout.trim(), change + ": уже completed.");
   // Test lite against its own policy base, then enable just verification-coverage.
   await write(root, dir + "plan.md", plan);
   await write(root, "viaferrata.toml", 'profile = "lite"\n');
@@ -255,6 +256,33 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, "viaferrata.toml", 'profile = "lite"\n');
   const lite = cli();
   assert.equal(lite.status, 0, lite.text);
+
+  await write(root, dir + "plan.md", plan);
+  await edit(root, dir + "spec.md", (s) =>
+    s.replace(
+      "## Requirements",
+      [
+        "## Requirements",
+        "",
+        "### R-1: Дополнительная выборка",
+        "",
+        "```yaml",
+        "operation: add",
+        "changes: srs-000007/R-2",
+        "after: Поддерживается выборка по дате.",
+        "```",
+      ].join("\n"),
+    ),
+  );
+  const first = cli();
+  assert.equal(first.status, 0, first.text);
+  assert.match(first.stdout, /^change-000042: completed\.\n.*SRS.*архив.*vf validate/);
+  const completed = await fs.readFile(path.join(root, dir, "plan.md"));
+  const retry = cli();
+  assert.equal(retry.status, 0, retry.text);
+  assert.match(retry.stdout, /уже completed.*\n.*актуальность/);
+  assert.match(retry.stderr, /W_SYNC_PENDING.*SRS/);
+  assert.deepEqual(await fs.readFile(path.join(root, dir, "plan.md")), completed);
 });
 
 void test("complete distinguishes an absent, incomplete and archived change", async (t) => {

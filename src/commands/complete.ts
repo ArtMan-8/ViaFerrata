@@ -292,8 +292,13 @@ export async function completeChange(
     throw new CommandError("E_STRUCTURE", "Требуется полный рабочий комплект.", dir);
   }
 
+  const hasDelta = Boolean(spec.body?.deltas?.length);
   if (plan.metadata?.fields.execution === "completed") {
-    return change + ": уже completed.";
+    const result = change + ": уже completed.";
+    return hasDelta
+      ? result +
+          "\nПовторный вызов не подтверждает актуальность прежних проверок. Сверьте состояние SRS и комплекта."
+      : result;
   }
 
   const execution = plan.metadata?.fields.execution;
@@ -344,5 +349,9 @@ export async function completeChange(
   );
 
   await writeCompleted(plan);
-  return change + ": completed.";
+  const result = change + ": completed.";
+  return hasDelta
+    ? result +
+        "\nСверьте дельту с SRS, внесите изменения, обновите связанные разделы, перенесите комплект в архив и выполните vf validate."
+    : result;
 }

@@ -57,7 +57,7 @@ function validateArchiveChanges(
         diagnostic(
           spec.file,
           archiveRules.pendingSynchronization,
-          `${change}: завершите сверку SRS и архивирование; расположение не показывает, применена ли дельта.`,
+          `${change}: Plan завершён. Сверьте дельту с SRS и проверьте, какие изменения уже внесены. Завершите перенос, архивируйте комплект и выполните vf validate.`,
         ),
       );
     }
