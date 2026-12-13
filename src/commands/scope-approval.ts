@@ -42,6 +42,8 @@ export async function recordApproval(
   try {
     await checkPath(file);
     const before = await readTarget(file, fs);
+    const next = `Проверьте изменённые пути командой vf scope ${change} --check.`;
+    const changed: string[] = [];
     let base: string;
     async function verifyInputs() {
       const current = await gitHead(root);
@@ -75,10 +77,18 @@ export async function recordApproval(
       }
 
       base = scope.base;
-      if (scope.digest === digest && parsed.data.completion_digest === completion) {
+      if (scope.digest !== digest) {
+        changed.push("scope");
+      }
+
+      if (parsed.data.completion_digest !== completion) {
+        changed.push("completion_checks");
+      }
+
+      if (!changed.length) {
         await verifyInputs();
         await unchanged({ file, before }, fs);
-        return change + ": approval.yaml актуален.";
+        return `${change}: approval.yaml оставлен без изменений. База сохранена (${base}). Суммы scope и completion_checks не изменились. ${next}`;
       }
 
       const scopeNode = document.get("scope_check", true);
@@ -111,7 +121,12 @@ export async function recordApproval(
       verifyInputs,
     });
 
-    return change + ": approval.yaml записан.";
+    if (!before) {
+      return `${change}: approval.yaml создан. База: ${base}. ${next}`;
+    }
+
+    const summary = changed.length === 1 ? "Изменена сумма" : "Изменены суммы";
+    return `${change}: approval.yaml обновлён. База сохранена (${base}). ${summary}: ${changed.join(", ")}. ${next}`;
   } catch (error) {
     if (errorCode(error) === "EEXIST") {
       throw new CommandError(

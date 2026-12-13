@@ -59,12 +59,15 @@ void test("scope uses one tree order for hashing and requires an explicit accept
   assert.equal(digest, createHash("sha256").update(JSON.stringify(sorted)).digest("hex"));
   await spec(sorted.toReversed());
   const before = await fs.readFile(path.join(root, directory, "spec.md"));
-  assert.equal(cli("--digest").stdout.trim(), digest);
+  assert.equal(cli("--digest").stdout, digest + "\n");
   assert.equal(cli("--check").status, 0);
   assert.deepEqual(await fs.readFile(path.join(root, directory, "spec.md")), before);
   await spec([...sorted, "extra.*"]);
   await write(root, "extra.ts", "new");
-  assert.match(cli("--check").stderr, /Сумма scope/);
+  assert.match(
+    cli("--check").stderr,
+    /Контрольная сумма масок scope.*approval\.yaml.*Сверьте.*до повторной записи/,
+  );
   const updated = cli("--digest").stdout.trim();
   await approve(updated);
   assert.equal(cli("--check").status, 0);
@@ -91,8 +94,12 @@ void test("scope names every Git layer, including opposite edits and both rename
   await write(root, "outside", "changed");
   git("add", "outside");
   await write(root, "outside", "old");
+  const index = git("ls-files", "--stage");
   let out = cli("--check");
-  assert.notEqual(out.status, 0);
+  assert.equal(out.status, 2);
+  assert.match(out.stderr, /Сохраните.*индекс.*Сверьте.*Отделите независимые правки/);
+  assert.equal(git("ls-files", "--stage"), index);
+  assert.equal(await fs.readFile(path.join(root, "outside"), "utf8"), "old");
   assert.match(out.stderr, /staged: "outside"/);
   assert.match(out.stderr, /unstaged: "outside"/);
   git("commit", "-qm", "staged change");
@@ -163,6 +170,14 @@ void test("scope requires the addressed file and preserves the reason for invali
   const noApproval = invoke("--check");
   assert.equal(noApproval.status, 2);
   assert.match(noApproval.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+  assert.match(noApproval.stderr, /после согласования.*--record.*начатой задачи.*исходную базу/);
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  await write(
+    root,
+    directory + "/spec.md",
+    `---\nid: ${id}/spec\n---\n## Definition of Done\n\n~~~yaml\ncompletion_checks: []\n~~~\n`,
+  );
+  assert.match(invoke("--record").stderr, /E_IO.*HEAD/);
 });
 
 void test("record creates approval, preserves an unchanged file, and retains the base after a delta", async (t) => {
@@ -173,11 +188,14 @@ void test("record creates approval, preserves an unchanged file, and retains the
   const record = () => {
     const result = cli("--record");
     assert.equal(result.status, 0, result.text);
+    assert.ok(result.stdout.includes(base));
+    assert.ok(result.stdout.includes(`vf scope ${id} --check`));
+    return result.stdout;
   };
   const sum = (sortedChecks: string[]) =>
     createHash("sha256").update(JSON.stringify(sortedChecks)).digest("hex");
 
-  record();
+  assert.match(record(), /создан/);
   assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
   assert.deepEqual(parse(await read()), {
     scope_check: { base, digest },
@@ -189,7 +207,7 @@ void test("record creates approval, preserves an unchanged file, and retains the
   const before = await read();
   const mtime = (await fs.stat(file)).mtimeMs;
   await spec(sorted.toReversed(), ["lint", "unit"]);
-  record();
+  assert.match(record(), /База сохранена.*Суммы scope и completion_checks не изменились/);
   assert.equal(await read(), before);
   assert.equal((await fs.stat(file)).mtimeMs, mtime);
 
@@ -203,7 +221,7 @@ void test("record creates approval, preserves an unchanged file, and retains the
   assert.notEqual(newDigest, digest);
   assert.equal(await read(), before);
   assert.equal((await fs.stat(file)).mtimeMs, mtime);
-  record();
+  assert.match(record(), /База сохранена.*Изменены суммы: scope, completion_checks/);
   assert.deepEqual(parse(await read()), {
     scope_check: { base, digest: newDigest },
     completion_digest: sum(["build"]),
@@ -212,6 +230,13 @@ void test("record creates approval, preserves an unchanged file, and retains the
   assert.equal((await fs.stat(file)).mode & 0o777, 0o640);
   assert.equal(cli("--check").status, 0);
   assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
+  await spec(sorted, ["build"]);
+  assert.match(record(), /Изменена сумма: scope\./);
+  await spec(sorted);
+  assert.match(record(), /Изменена сумма: completion_checks\./);
+  await fs.rename(file, file + ".original");
+  assert.match(cli("--check").stderr, /исходную базу/);
+  await assert.rejects(fs.stat(file), { code: "ENOENT" });
 });
 
 void test("record preserves malformed input, invalid bases and symlinks for diagnosis", async (t) => {
@@ -261,6 +286,15 @@ void test("record detects a concurrent edit and cleans the temporary file on wri
       throw Object.assign(new Error("no space"), { code: "ENOSPC" });
     });
     await assert.rejects(checkScope(config, id, "record"), { code: "E_IO", message: /no space/ });
+    assert.equal(await fs.readFile(file, "utf8"), original);
+  });
+  await t.test("record rejects a concurrent change to Spec", async (subtest) => {
+    const open = fs.open;
+    subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+      await fs.appendFile(path.join(root, directory, "spec.md"), "\n");
+      return open(...args);
+    });
+    await assert.rejects(checkScope(config, id, "record"), { code: "E_CONFLICT", message: /Spec/ });
     assert.equal(await fs.readFile(file, "utf8"), original);
   });
   await t.test("approval changes during the write", async (subtest) => {

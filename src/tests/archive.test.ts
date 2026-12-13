@@ -117,13 +117,17 @@ void test("completed delta warns before and after SRS write, partial transfer is
   const root = await project(t, false);
   const location = "viaferrata/changes/change-000001";
   await bundle(root, location, "completed", delta("add"));
-  assert((await check(root)).diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+  const pending = async () =>
+    (await check(root)).diagnostics.find((d) => d.code === "W_SYNC_PENDING")?.message;
+  const message = await pending();
+  assert.ok(message);
+  assert.match(message, /SRS.*уже.*архив.*vf validate/);
   await write(
     root,
     "viaferrata/specs/export.md",
     document("srs-000001", srs.replace("R-2", "R-1")),
   );
-  assert((await check(root)).diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+  assert.equal(await pending(), message);
   await fs.mkdir(path.join(root, "viaferrata/archive/changes/change-000001"), { recursive: true });
   await fs.rename(
     path.join(root, location, "spec.md"),
