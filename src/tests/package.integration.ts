@@ -77,6 +77,7 @@ void test(
       const startDate = new Date().toISOString().slice(0, 10);
       const report = command(executable, ["new", type, "Custom *root*"], custom);
       const endDate = new Date().toISOString().slice(0, 10);
+      assert.equal(report.includes("completion_checks"), type === "change");
       assert(report.includes(path.join("project/docs", dir, type === "change" ? id : id + ".md")));
       for (const form of forms) {
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
@@ -100,6 +101,34 @@ void test(
     const drafts = run(["validate"], custom, executable);
     assert.equal(drafts.status, 1, drafts.text);
     assert.deepEqual([...new Set(drafts.stderr.match(/\bE_[A-Z_]+\b/g))], ["E_DRAFT_PLACEHOLDER"]);
+
+    const nestedDocs = path.join(custom, "project/docs/specs");
+    await write(
+      nestedDocs,
+      "export.md",
+      [
+        "---",
+        "id: srs-000002",
+        "status: approved",
+        'created: "2026-12-13"',
+        'updated: "2026-12-13"',
+        "---",
+        "# Экспорт",
+        "",
+        "## Purpose and Boundaries",
+        "",
+        "## Requirements",
+        "",
+        "### R-1: Лимит",
+        "",
+        "До 100 записей.",
+      ].join("\n"),
+    );
+    const beforeCurrent = await snapshot(custom);
+    assert.match(command(executable, ["current"], nestedDocs), /srs-000002.*export.md/);
+    assert.match(command(executable, ["current", "srs-000002"], nestedDocs), /R-1.*Лимит/);
+    assert.match(command(executable, ["current", "srs-000002/R-1"], nestedDocs), /До 100 записей/);
+    assert.deepEqual(await snapshot(custom), beforeCurrent);
 
     const target = path.join(temp, "consumer");
     await write(target, "notes.txt", "Ручной текст проекта\n");

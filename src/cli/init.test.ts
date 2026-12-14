@@ -53,6 +53,25 @@ void test("init creates exactly three files and preserves bytes and mtime on rep
   }
 });
 
+void test("only init upgrades the navigation block and preserves surrounding bytes", async (t) => {
+  const root = await temporary(t);
+  const prefix = "\uFEFF# Правила\r\n<!-- viaferrata:begin -->\r\n";
+  const suffix = "\r\n<!-- viaferrata:end -->\r\nПосле блока";
+  const previous = prefix + "Выполни vf --help или npx viaferrata@latest --help." + suffix;
+  await write(root, "AGENTS.md", previous);
+  const before = await snapshot(root);
+  assert.equal(run(["--help"], root).status, 0);
+  assert.deepEqual(await snapshot(root), before);
+  assert.equal(run(init, root).status, 0);
+  const agents = await fs.readFile(path.join(root, "AGENTS.md"), "utf8");
+  assert(agents.startsWith(prefix) && agents.endsWith(suffix));
+  assert.match(agents, /закрепил версию.*вместо `latest`/);
+  assert.doesNotMatch(agents, /node_modules/);
+  const upgraded = await snapshot(root);
+  assert.equal(run(["init"], root).status, 0);
+  assert.deepEqual(await snapshot(root), upgraded);
+});
+
 void test("init uses the selected document root and detects conflicts before writes", async (t) => {
   const root = await temporary(t);
   const selected = 'process docs//"team"/';

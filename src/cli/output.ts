@@ -14,7 +14,8 @@ vf --help
 vf --version
 ${commandHelp}
 
-new/validate ищут ближайший viaferrata.toml вверх от cwd; неверная конфигурация останавливает поиск.
+new, current, validate, scope и complete ищут ближайший viaferrata.toml вверх от cwd. Ошибка конфигурации останавливает поиск.
+current показывает принятые SRS, требования, связанные сценарии и рабочие дельты.
 Для scope укажите ровно один флаг.
 --check сверяет маски Spec с принятыми и проверяет изменённые пути Git.
 --digest выводит сумму масок рабочей Spec.
@@ -54,7 +55,10 @@ export function createdReport(config: Config, id: string, destination: string): 
     return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}`;
   }
 
-  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.\n${relative}`;
+  return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
+${relative}
+Статус: draft. В Spec укажите scope в метаданных и completion_checks в разделе Definition of Done.
+Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {

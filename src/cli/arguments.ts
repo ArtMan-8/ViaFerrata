@@ -7,6 +7,7 @@ export type DraftType = (typeof draftTypes)[number];
 
 export type Arguments =
   | { command: "complete"; change: string }
+  | { command: "current"; target?: string }
   | { command: "help" }
   | { command: "version" }
   | { command: "validate" }
@@ -19,6 +20,7 @@ const scopeModes = ["check", "digest", "record"] as const;
 const usageForms = {
   init: ["vf init [path] [--profile lite|strict] [--documents-root <path>]"],
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
+  current: ["vf current", "vf current srs-NNNNNN", "vf current srs-NNNNNN/R-N"],
   validate: ["vf validate"],
   scope: scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
   complete: ["vf complete change-NNNNNN"],
@@ -149,6 +151,16 @@ export function argumentsFor(argv: string[]): Arguments {
     addressIdentity(argument)?.bundle
   ) {
     return { command, change: argument };
+  }
+
+  if (command === "current" && positionals.length <= 2) {
+    const address = addressIdentity(argument);
+    if (
+      argument === undefined ||
+      (address?.type === "srs" && (!address.local || address.local.startsWith("R-")))
+    ) {
+      return { command, target: argument };
+    }
   }
 
   if (command === "validate" && positionals.length === 1) {
