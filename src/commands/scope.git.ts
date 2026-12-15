@@ -74,6 +74,20 @@ export async function baseConfig(root: string, base: string) {
   return parseConfig(root, raw);
 }
 
+export async function recoveryBase(root: string, prefix: string) {
+  // Resolve object IDs only. Revision syntax can select a branch with a hexadecimal name.
+  const base = (await git(root, ["rev-parse", "--disambiguate=" + prefix])).trim();
+  if (!base || base.includes("\n") || !base.startsWith(prefix.toLowerCase())) {
+    throw new CommandError(
+      "E_FIELD",
+      "Укажите полный SHA доступного коммита или его однозначное сокращение.",
+      "scope_check.base",
+    );
+  }
+
+  return base;
+}
+
 export async function verifyBase(root: string, base: string, head: string) {
   if (
     base.length !== head.length ||

@@ -55,7 +55,7 @@ export async function readChangeInput(
     if (errorCode(error) === "ENOENT") {
       const message =
         name === "approval"
-          ? `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи восстановите исходную базу и принятые условия в approval.yaml.`
+          ? `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте маски и проверки Spec с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`
           : "Восстановите входные данные задачи.";
       throw new CommandError("E_DOCUMENT_NOT_FOUND", message, file);
     }

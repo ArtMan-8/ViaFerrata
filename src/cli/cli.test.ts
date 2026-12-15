@@ -18,11 +18,17 @@ import {
 void test("help/version and usage work without a project", async (t) => {
   const root = await temporary(t);
   assert.equal(run([], root).status, 0);
-  assert.match(run(["--help"], root).text, /vf.*validate/);
+  assert.match(
+    run(["--help"], root).text,
+    /vf.*validate[\s\S]*vf scope change-NNNNNN --recover <commit>/,
+  );
   assert.equal(run(["--version"], root).stdout.trim(), await packageVersion());
   const missingMode = run(["scope", "change-000042"], root);
   assert.equal(missingMode.status, 2);
-  assert.match(missingMode.stderr, /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record/);
+  assert.match(
+    missingMode.stderr,
+    /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record.*--recover <commit>/,
+  );
   for (const args of [
     ["unknown"],
     ["validate", "extra"],

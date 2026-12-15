@@ -25,6 +25,35 @@ void test("parser accepts init options in any position and both value forms", ()
   assert.deepEqual(argumentsFor(["validate"]), { command: "validate" });
 });
 
+void test("scope accepts exactly one recovery SHA", () => {
+  for (const flags of [["--recover", "abcd123"], ["--recover=abcd123"]]) {
+    assert.deepEqual(argumentsFor(["scope", "change-000042", ...flags]), {
+      command: "scope",
+      change: "change-000042",
+      mode: { recover: "abcd123" },
+    });
+  }
+  for (const flags of [
+    ["--recover"],
+    ["--recover="],
+    ["--recover", "HEAD"],
+    ["--recover", "abcd^"],
+    ["--recover", "aaa"],
+    ["--recover", "a".repeat(65)],
+    ["--recover", "abcd", "extra"],
+    ...["--check", "--record", "--digest", "--recover=abcd"].map((flag) => [
+      flag,
+      "--recover",
+      "abcd",
+    ]),
+  ]) {
+    assert.throws(() => argumentsFor(["scope", "change-000042", ...flags]), {
+      code: "E_CLI_COMMAND_USAGE",
+      message: /--recover <commit>/,
+    });
+  }
+});
+
 void test("parser rejects repeated, unknown, misplaced and invalid options and positionals", () => {
   for (const args of [
     ["--help", "--help"],
@@ -64,6 +93,7 @@ void test("parser rejects repeated, unknown, misplaced and invalid options and p
     [["scope", "change-000042", "--check", "--record"], "vf scope"],
     [["scope", "change-000042", "--digest", "--record"], "vf scope"],
     [["scope", "change-000042", "--check", "--check"], "vf scope"],
+    [["validate", "--recover", "abcd"], "vf validate"],
     [["validate", "--check"], "vf validate"],
     [["scope", "change-000042", "--record", "--record"], "vf scope"],
     [["complete", "change-000042", "--record"], "vf complete"],

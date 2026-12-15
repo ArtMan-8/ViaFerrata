@@ -11,7 +11,7 @@ export type Arguments =
   | { command: "help" }
   | { command: "version" }
   | { command: "validate" }
-  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] }
+  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] | { recover: string } }
   | { command: "init"; path?: string; documentsRoot?: string; profile?: "lite" | "strict" }
   | { command: "new"; type: DraftType; title: string };
 
@@ -22,7 +22,10 @@ const usageForms = {
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
   current: ["vf current", "vf current srs-NNNNNN", "vf current srs-NNNNNN/R-N"],
   validate: ["vf validate"],
-  scope: scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
+  scope: [
+    ...scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
+    "vf scope change-NNNNNN --recover <commit>",
+  ],
   complete: ["vf complete change-NNNNNN"],
 };
 
@@ -55,6 +58,7 @@ export function argumentsFor(argv: string[]): Arguments {
     check: { type: "boolean" },
     digest: { type: "boolean" },
     record: { type: "boolean" },
+    recover: { type: "string" },
   } as const;
   const globalInvocation = argv[0] === "--help" || argv[0] === "--version";
   let parsed;
@@ -114,21 +118,30 @@ export function argumentsFor(argv: string[]): Arguments {
     throw usage();
   }
 
-  const modes = scopeModes.filter((mode) => values[mode]);
+  const mode = scopeModes.find((name) => values[name]);
+  const { recover } = values;
   if (command === "scope") {
     if (
       positionals.length !== 2 ||
       !argument ||
       !addressIdentity(argument)?.bundle ||
-      modes.length !== 1
+      seen.size !== 1
     ) {
       throw usage();
     }
 
-    return { command, change: argument, mode: modes[0] };
+    if (mode) {
+      return { command, change: argument, mode };
+    }
+
+    if (!recover || !/^[a-f0-9]{4,64}$/i.test(recover)) {
+      throw usage();
+    }
+
+    return { command, change: argument, mode: { recover } };
   }
 
-  if (modes.length) {
+  if (mode || recover !== undefined) {
     throw usage();
   }
 

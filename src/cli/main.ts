@@ -114,8 +114,20 @@ export async function main(
     }
 
     if (args.command === "scope") {
-      output.log(await checkScope(config, args.change, args.mode));
-      return 0;
+      const result = await checkScope(config, args.change, args.mode);
+      if (typeof result === "string") {
+        output.log(result);
+        return 0;
+      }
+
+      output.log(result.message);
+      if (result.cleanupError) {
+        const file = path.relative(root, result.cleanupError.file);
+        output.error(formatDiagnostic({ ...result.cleanupError, file }));
+      }
+
+      output.log(await checkScope(config, args.change, "check"));
+      return result.cleanupError ? 2 : 0;
     }
 
     if (args.command === "new") {

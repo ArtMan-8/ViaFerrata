@@ -150,7 +150,7 @@ async function readSpec(directory: string, change: string) {
 export async function checkScope(
   config: Config,
   change: string,
-  mode: "check" | "digest" | "record",
+  mode: "check" | "digest" | "record" | { recover: string },
   accepted?: ChangeInput,
 ) {
   const directory = path.join(config.directories.changes, change);
@@ -161,17 +161,24 @@ export async function checkScope(
     return digest;
   }
 
-  if (mode === "record") {
+  if (mode === "record" || typeof mode === "object") {
     const checks = completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file);
-    return recordApproval(config.root, change, digest, completionDigest(checks), async () => {
-      if ((await readSpec(directory, change)).raw !== spec.raw) {
-        throw new CommandError(
-          "E_CONFLICT",
-          "Spec изменилась во время записи. Сверьте принятые условия.",
-          spec.file,
-        );
-      }
-    });
+    return recordApproval(
+      config.root,
+      change,
+      digest,
+      completionDigest(checks),
+      async () => {
+        if ((await readSpec(directory, change)).raw !== spec.raw) {
+          throw new CommandError(
+            "E_CONFLICT",
+            "Spec изменилась во время записи. Сверьте принятые условия.",
+            spec.file,
+          );
+        }
+      },
+      mode === "record" ? undefined : mode.recover,
+    );
   }
 
   const input = accepted ?? (await readChangeInput(config.root, change, "approval"));

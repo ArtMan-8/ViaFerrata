@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 
 import { parse } from "yaml";
 
+import { main } from "../cli/main.ts";
 import { loadConfig } from "../config.ts";
 import { temporary, write, run, snapshot } from "../tests/helpers.ts";
 import { checkScope } from "./scope.ts";
@@ -188,7 +189,10 @@ void test("scope requires the addressed file and preserves the reason for invali
   const noApproval = invoke("--check");
   assert.equal(noApproval.status, 2);
   assert.match(noApproval.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
-  assert.match(noApproval.stderr, /после согласования.*--record.*начатой задачи.*исходную базу/);
+  assert.match(
+    noApproval.stderr,
+    /после согласования.*--record.*начатой задачи.*исходную базу.*--recover/,
+  );
   execFileSync("git", ["init", "-q"], { cwd: root });
   await write(
     root,
@@ -325,4 +329,116 @@ void test("record detects a concurrent edit and cleans the temporary file on wri
     assert.equal(await fs.readFile(file, "utf8"), original + "# concurrent edit\n");
   });
   assert.deepEqual(await fs.readdir(dir), ["approval.yaml"]);
+});
+
+void test("recover restores both digests at the explicit base before checking paths", async (t) => {
+  for (const outside of [false, true]) {
+    const { root, git, cli, base, digest } = await fixture(t, "strict", false);
+    const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
+    const name = outside ? "outside" : "src/feature.ts";
+    await write(root, name, "changed");
+    git("commit", "-qam", "advance HEAD");
+    const index = git("ls-files", "--stage");
+    const result = cli("--recover", outside ? base : base.slice(0, 10));
+    assert.equal(result.status, outside ? 2 : 0, result.text);
+    assert.match(result.stdout, /approval\.yaml восстановлен/);
+    assert.ok(result.stdout.includes(base));
+    if (outside) {
+      assert.match(result.stderr, /E_SCOPE: base → HEAD: "outside"/);
+    } else {
+      assert.match(result.stdout, /Scope проверен/);
+    }
+    assert.deepEqual(parse(await fs.readFile(file, "utf8")), {
+      scope_check: { base, digest },
+      completion_digest: createHash("sha256").update('["lint","unit"]').digest("hex"),
+    });
+    const before = await snapshot(path.dirname(file));
+    const retry = cli("--recover", git("rev-parse", "HEAD"));
+    assert.equal(retry.status, 2);
+    assert.match(retry.stderr, /E_CONFLICT/);
+    assert.deepEqual(await snapshot(path.dirname(file)), before);
+    assert.equal(git("ls-files", "--stage"), index);
+    assert.equal(await fs.readFile(path.join(root, name), "utf8"), "changed");
+  }
+});
+
+void test("recover rejects unusable bases and invalid inputs before creating approval", async (t) => {
+  const { root, base, cli, git, spec, approval } = await fixture(t, "lite", false);
+  const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
+  // Two blobs with the same four-digit prefix for each Git object format.
+  const pair = base.length === 40 ? ["142", "784"] : ["126", "337"];
+  const prefixes = pair.map((input) =>
+    execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: root,
+      input,
+      encoding: "utf8",
+    }).slice(0, 4),
+  );
+  assert.equal(prefixes[0], prefixes[1]);
+  assert.match(cli("--recover", prefixes[0]).stderr, /E_FIELD.*однозначное/);
+  const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-m", "unrelated");
+  for (const sha of [unrelated, git("rev-parse", "HEAD:outside"), "f".repeat(base.length)]) {
+    const result = cli("--recover", sha);
+    assert.equal(result.status, 2, result.text);
+    assert.doesNotMatch(result.stdout, /восстановлен/);
+    await assert.rejects(fs.stat(file), { code: "ENOENT" });
+  }
+  await write(root, "viaferrata.toml", "broken");
+  git("commit", "-qam", "bad config");
+  await write(root, "viaferrata.toml", git("show", base + ":viaferrata.toml"));
+  assert.match(cli("--recover", git("rev-parse", "HEAD")).stderr, /E_CONFIG/);
+  await spec(["../bad"]);
+  assert.match(cli("--recover", base).stderr, /E_FIELD/);
+  await spec(sorted, ["a", "a"]);
+  assert.match(cli("--recover", base).stderr, /E_FIELD.*completion_checks/);
+  await assert.rejects(fs.stat(file), { code: "ENOENT" });
+  await spec(sorted);
+  await approval("broken: [");
+  assert.match(cli("--recover", base).stderr, /E_CONFLICT/);
+  assert.equal(await fs.readFile(file, "utf8"), "broken: [");
+  await fs.rename(file, file + ".original");
+  await fs.symlink(file + ".original", file);
+  assert.match(cli("--recover", base).stderr, /E_UNSUPPORTED/);
+  assert.equal(await fs.readFile(file, "utf8"), "broken: [");
+});
+
+void test("recover preserves concurrent changes to Spec and approval", async (t) => {
+  const { root, base } = await fixture(t, "lite", false);
+  const config = await loadConfig(root);
+  const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
+  for (const target of [path.join(root, directory, "spec.md"), file]) {
+    await t.test(path.basename(target), async (subtest) => {
+      const open = fs.open;
+      subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+        await fs.appendFile(target, "\n# concurrent edit\n");
+        return open(...args);
+      });
+      await assert.rejects(checkScope(config, id, { recover: base }), { code: "E_CONFLICT" });
+      assert.deepEqual(
+        await fs.readdir(path.dirname(file)),
+        target === file ? ["approval.yaml"] : [],
+      );
+      assert.match(await fs.readFile(target, "utf8"), /# concurrent edit/);
+    });
+  }
+});
+
+void test("recover reports a published approval and checks paths even if cleanup fails", async (t) => {
+  const { root, base } = await fixture(t, "lite", false);
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  t.mock.method(process, "cwd", () => root);
+  t.mock.method(fs, "unlink", async () => {
+    throw Object.assign(new Error("cleanup denied"), { code: "EACCES" });
+  });
+  const status = await main(["scope", id, "--recover", base], {
+    log: (line: string) => stdout.push(line),
+    error: (line: string) => stderr.push(line),
+  });
+  assert.equal(status, 2);
+  assert.match(stderr.join("\n"), /E_IO.*cleanup denied/);
+  assert.ok(stdout[0]?.includes(base));
+  assert.match(stdout[1], /Scope проверен/);
+  const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
+  assert.ok((await fs.readFile(file, "utf8")).includes(base));
 });
