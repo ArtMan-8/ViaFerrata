@@ -7,7 +7,7 @@ import { createDraft } from "../commands/new.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
 import { exitCode } from "../diagnostics.ts";
-import { project, write, snapshot, edit } from "./helpers.ts";
+import { project, write, snapshot, edit, run } from "./helpers.ts";
 
 function document(id: string, body: string, fields = "status: approved\n") {
   return `---\nid: ${id}\n${fields}created: "2026-11-21"\nupdated: "2026-11-21"\n---\n# Экспорт\n\n${body}\n`;
@@ -117,23 +117,42 @@ void test("completed delta warns before and after SRS write, partial transfer is
   const root = await project(t, false);
   const location = "viaferrata/changes/change-000001";
   await bundle(root, location, "completed", delta("add"));
-  const pending = async () =>
-    (await check(root)).diagnostics.find((d) => d.code === "W_SYNC_PENDING")?.message;
-  const message = await pending();
-  assert.ok(message);
-  assert.match(message, /SRS.*уже.*архив.*vf validate/);
+  const pending = () => {
+    const result = run(["validate"], root);
+    assert.equal(result.status, 0, result.text);
+    assert.deepEqual(
+      result.stderr.split("\n").filter((line) => line.includes("W_SYNC_PENDING")),
+      [
+        location +
+          "/spec.md:1:1 W_SYNC_PENDING: [pending-synchronization] change-000001: Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.",
+      ],
+    );
+  };
+  pending();
   await write(
     root,
     "viaferrata/specs/export.md",
-    document("srs-000001", srs.replace("R-2", "R-1")),
+    document(
+      "srs-000001",
+      srs
+        .replace("R-2: JSON", "R-1: CSV")
+        .replace("Экспорт должен поддерживать JSON.", "CSV с точкой с запятой."),
+    ),
   );
-  assert.equal(await pending(), message);
-  await fs.mkdir(path.join(root, "viaferrata/archive/changes/change-000001"), { recursive: true });
-  await fs.rename(
-    path.join(root, location, "spec.md"),
-    path.join(root, "viaferrata/archive/changes/change-000001/spec.md"),
-  );
-  assert((await check(root)).diagnostics.some((d) => d.code === "E_ARCHIVE_STATE"));
+  pending();
+  const archive = path.join(root, "viaferrata/archive/changes/change-000001");
+  await fs.mkdir(archive, { recursive: true });
+  const move = (name: string) =>
+    fs.rename(path.join(root, location, name), path.join(archive, name));
+  await move("spec.md");
+  const partial = run(["validate"], root);
+  assert.equal(partial.status, 1, partial.text);
+  assert.match(partial.stderr, /E_ARCHIVE_STATE/);
+  await move("intent.md");
+  await move("plan.md");
+  const archived = run(["validate"], root);
+  assert.equal(archived.status, 0, archived.text);
+  assert.doesNotMatch(archived.text, /W_SYNC_PENDING/);
 });
 
 void test("cancelled changes do not provide accepted removal evidence; no-SRS completed changes need no sync", async (t) => {

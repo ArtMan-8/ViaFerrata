@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 import { parse } from "yaml";
 
 import { loadConfig } from "../config.ts";
-import { temporary, write, run } from "../tests/helpers.ts";
+import { temporary, write, run, snapshot } from "../tests/helpers.ts";
 import { checkScope } from "./scope.ts";
 
 const id = "change-000042";
@@ -94,16 +94,31 @@ void test("scope names every Git layer, including opposite edits and both rename
   await write(root, "outside", "changed");
   git("add", "outside");
   await write(root, "outside", "old");
-  const index = git("ls-files", "--stage");
-  let out = cli("--check");
-  assert.equal(out.status, 2);
-  assert.match(out.stderr, /Сохраните.*индекс.*Сверьте.*Отделите независимые правки/);
-  assert.equal(git("ls-files", "--stage"), index);
-  assert.equal(await fs.readFile(path.join(root, "outside"), "utf8"), "old");
-  assert.match(out.stderr, /staged: "outside"/);
-  assert.match(out.stderr, /unstaged: "outside"/);
+  async function rejected() {
+    const files = async () => {
+      const tree = await snapshot(root);
+      return Object.fromEntries(
+        Object.entries(tree).filter(([name]) => !name.startsWith(".git" + path.sep)),
+      );
+    };
+    const before = await files();
+    const index = git("ls-files", "--stage");
+    const out = cli("--check");
+    assert.equal(out.status, 2, out.text);
+    assert.match(out.stderr, /E_SCOPE:/);
+    assert.equal(git("ls-files", "--stage"), index);
+    assert.deepEqual(await files(), before);
+    assert.equal(
+      out.stderr.trimEnd().split("\n").at(-1),
+      "Сохраните файлы и индекс этой копии без изменений. Сверьте текущий diff с исходным. До успешной повторной проверки здесь допустим только анализ без записи. Если задаче нужны дополнительные пути, согласуйте их.",
+    );
+    return out;
+  }
+  const opposite = await rejected();
+  assert.match(opposite.stderr, /staged: "outside" — путь вне scope\./);
+  assert.match(opposite.stderr, /unstaged: "outside" — путь вне scope\./);
   git("commit", "-qm", "staged change");
-  assert.match(cli("--check").stderr, /base → HEAD: "outside"/);
+  assert.match((await rejected()).stderr, /base → HEAD: "outside" — путь вне scope\./);
   git("mv", "outside", "src/feature.moved");
   git("mv", "src/feature.ts", "other-end");
   await write(root, "tracked.ignored", "changed");
@@ -117,7 +132,7 @@ void test("scope names every Git layer, including opposite edits and both rename
   ]) {
     await write(root, name, "new");
   }
-  out = cli("--check");
+  const out = await rejected();
   for (const name of [
     "src/Feature.ts",
     "src/Flat/nested/new",
@@ -126,7 +141,10 @@ void test("scope names every Git layer, including opposite edits and both rename
     directory + "/notes.md",
     "docs/changes/change-000043/spec.md",
   ]) {
-    assert(out.stderr.includes("untracked: " + JSON.stringify(name)), out.text);
+    assert(
+      out.stderr.includes("untracked: " + JSON.stringify(name) + " — путь вне scope."),
+      out.text,
+    );
   }
   assert.match(out.stderr, /staged: "outside"/);
   assert.match(out.stderr, /staged: "other-end"/);

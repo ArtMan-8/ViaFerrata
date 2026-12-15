@@ -275,7 +275,10 @@ void test("complete evaluates the working change, preserves rejected plans and s
     plan.replace("'in_progress'", "completed"),
   );
   assert.equal(result.stdout.trim(), change + ": completed.");
-  assert.equal(cli().stdout.trim(), change + ": уже completed.");
+  const repeated = cli();
+  assert.equal(repeated.status, 0, repeated.text);
+  assert.equal(repeated.stdout.trim(), change + ": уже completed.");
+  assert.doesNotMatch(result.stderr + repeated.stderr, /W_SYNC_PENDING/);
   // Test lite against its own policy base, then enable just verification-coverage.
   await write(root, dir + "plan.md", plan);
   await write(root, "viaferrata.toml", 'profile = "lite"\n');
@@ -320,13 +323,36 @@ void test("complete evaluates the working change, preserves rejected plans and s
   );
   const first = cli();
   assert.equal(first.status, 0, first.text);
-  assert.match(first.stdout, /^change-000042: completed\.\n.*SRS.*архив.*vf validate/);
-  const completed = await fs.readFile(path.join(root, dir, "plan.md"));
+  assert.equal(
+    first.stdout.trim(),
+    change +
+      ": completed.\nСверьте дельту с SRS, внесите изменения и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate.",
+  );
+  const readPlan = () => fs.readFile(path.join(root, dir, "plan.md"));
+  const completed = await readPlan();
+  assert.equal(completed.toString(), plan.replace("'in_progress'", "completed"));
+  await write(root, "other/notes.txt", "outside scope");
+  const scope = run(["scope", change, "--check"], root);
+  assert.equal(scope.status, 2, scope.text);
+  assert.match(scope.stderr, /E_SCOPE:[\s\S]*untracked: "other\/notes\.txt" — путь вне scope\./);
+  assert.deepEqual(await readPlan(), completed);
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
-  assert.match(retry.stdout, /уже completed.*\n.*актуальность/);
-  assert.match(retry.stderr, /W_SYNC_PENDING.*SRS/);
-  assert.deepEqual(await fs.readFile(path.join(root, dir, "plan.md")), completed);
+  assert.equal(
+    retry.stdout.trim(),
+    change +
+      ": уже completed.\nПовторный вызов не подтверждает актуальность прежних проверок. Сверьте состояние SRS и комплекта.",
+  );
+  assert.ok(
+    retry.stderr.includes(
+      dir +
+        "spec.md:1:1 W_SYNC_PENDING: [pending-synchronization] " +
+        change +
+        ": Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.",
+    ),
+    retry.stderr,
+  );
+  assert.deepEqual(await readPlan(), completed);
 });
 
 void test("complete distinguishes an absent, incomplete and archived change", async (t) => {

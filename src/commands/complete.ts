@@ -379,6 +379,6 @@ export async function completeChange(
   const result = change + ": completed.";
   return hasDelta
     ? result +
-        "\nСверьте дельту с SRS, внесите изменения, обновите связанные разделы, перенесите комплект в архив и выполните vf validate."
+        "\nСверьте дельту с SRS, внесите изменения и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate."
     : result;
 }
