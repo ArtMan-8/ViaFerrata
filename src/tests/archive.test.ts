@@ -77,11 +77,7 @@ for (const documentsRoot of ["viaferrata", "process/docs"]) {
     const archived = await check(root);
     assert.equal(exitCode(archived.diagnostics), 0);
     assert(!archived.diagnostics.some((d) => d.code === "W_FORM"));
-    assert(
-      archived.diagnostics.some(
-        (d) => d.code === "W_HISTORICAL_REVISION" && d.message.includes("Before найдены"),
-      ),
-    );
+    assert(!archived.diagnostics.some((d) => d.code === "W_HISTORICAL_REVISION"));
     assert.deepEqual(await snapshot(root), before);
     await fs.mkdir(path.join(root, documentsRoot, "archive/changes/change-000050"), {
       recursive: true,
@@ -160,6 +156,51 @@ void test("completed delta warns before and after SRS write, partial transfer is
   const archived = run(["validate"], root);
   assert.equal(archived.status, 0, archived.text);
   assert.doesNotMatch(archived.text, /W_SYNC_PENDING/);
+});
+
+void test("only unresolved historical requirements and scenarios warn in validate and complete", async (t) => {
+  const root = await project(t, false);
+  await write(
+    root,
+    "viaferrata/specs/export.md",
+    document(
+      "srs-000001",
+      srs + "\n## Scenarios\n\n### S-1: Экспорт\n\n- Covers:\n  - [srs-000001/R-2]\n",
+    ),
+  );
+  await bundle(root, "viaferrata/archive/changes/change-000001", "completed", delta("remove"));
+  const body = [
+    "## Requirements",
+    "",
+    "### R-1: Экспорт",
+    "[srs-000001/R-2] [srs-000001/S-1] [srs-000001/R-1]",
+    "[srs-000002/R-1]",
+    "[srs-000001/S-2]",
+  ].join("\n");
+  for (const [dir, state] of [
+    ["archive/changes/change-000002", "completed"],
+    ["changes/change-000003", "completed"],
+    ["changes/change-000004", "cancelled"],
+  ]) {
+    await bundle(root, "viaferrata/" + dir, state, body);
+  }
+  const result = await check(root);
+  const warnings = result.diagnostics.filter((d) => d.code === "W_HISTORICAL_REVISION");
+  assert.equal(warnings.length, 6);
+  for (const [i, d] of warnings.entries()) {
+    assert.equal(d.line, 13 + (i % 2));
+    assert.equal(d.column, 1);
+    assert.ok(d.message.startsWith(i % 2 ? "srs-000001/S-2:" : "srs-000002/R-1:"));
+  }
+  const validation = run(["validate"], root);
+  assert.equal(validation.status, 0, validation.text);
+  assert.ok(validation.stdout.includes(`предупреждений: ${result.diagnostics.length}.`));
+  const complete = run(["complete", "change-000003"], root);
+  assert.equal(complete.status, 0, complete.text);
+  const historical = (text: string) =>
+    text.split("\n").filter((line) => line.includes("W_HISTORICAL_REVISION"));
+  assert.equal(historical(validation.stderr).length, 6);
+  assert.deepEqual(historical(complete.stderr), historical(validation.stderr));
 });
 
 void test("cancelled changes do not provide accepted removal evidence; no-SRS completed changes need no sync", async (t) => {
@@ -585,10 +626,7 @@ for (const profile of ["lite", "strict"]) {
       );
       await assert.rejects(fs.stat(path.join(clean, receipt)), { code: "ENOENT" });
       assert(completed.diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
-      assert.equal(
-        completed.diagnostics.some((d) => d.code === "W_HISTORICAL_REVISION"),
-        operation === "remove",
-      );
+      assert(!completed.diagnostics.some((d) => d.code === "W_HISTORICAL_REVISION"));
       await checkScope(config, change, "check");
       await edit(root, plan, (s) => s.replace("completed", "in_progress").replace("[x]", "[ ]"));
       await checkScope(config, change, "check");

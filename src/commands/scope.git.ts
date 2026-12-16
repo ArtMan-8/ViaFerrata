@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { parseConfig } from "../config.ts";
+import { parseConfig, type Config } from "../config.ts";
 import { CommandError, errorMessage } from "../diagnostics.ts";
 
 const execute = promisify(execFile);
@@ -99,12 +99,17 @@ export async function verifyBase(root: string, base: string, head: string) {
   await git(root, ["merge-base", "--is-ancestor", base, head]);
 }
 
-export async function changedPaths(root: string, base: string, allowed: (name: string) => boolean) {
+export async function changedPaths(
+  { root, documentsRoot }: Config,
+  base: string,
+  allowed: (name: string) => boolean,
+) {
   const head = await gitHead(root);
   await verifyBase(root, base, head);
 
+  const ideasPrefix = path.relative(root, documentsRoot).split(path.sep).join("/") + "/ideas/";
   const index = records(await git(root, ["ls-files", "-v", "-z"]));
-  const hidden = index.find((entry) => /^[a-zS] /.test(entry));
+  const hidden = index.find((entry) => /^[a-zS] /.test(entry) && !entry.startsWith(ideasPrefix, 2));
   if (hidden) {
     throw new CommandError(
       "E_UNSUPPORTED",
@@ -148,6 +153,10 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
       if (!header || !name) {
         throw new CommandError("E_IO", "Неизвестный формат diff. Проверьте состояние Git.", root);
       }
+      if (name.startsWith(ideasPrefix)) {
+        continue;
+      }
+
       const ordinary = (mode: string) => ["000000", "100644", "100755"].includes(mode);
       check(layer, name, header[3] === "U" || !ordinary(header[1]) || !ordinary(header[2]));
     }
@@ -156,6 +165,10 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
   for (const name of records(
     await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]),
   )) {
+    if (name.startsWith(ideasPrefix)) {
+      continue;
+    }
+
     try {
       const stat = await fs.lstat(path.join(root, name));
       check("untracked", name, !stat.isFile());

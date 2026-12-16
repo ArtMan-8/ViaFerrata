@@ -16,7 +16,7 @@ const id = "change-000042";
 const directory = `docs/changes/${id}`;
 const sorted = ["src/deep/**", "src/Flat/*", "src/feature.*", "README.md", "readme.md"];
 
-async function fixture(t: TestContext, profile = "lite", recorded = true) {
+async function fixture(t: TestContext, profile = "lite", recorded = true, documentsRoot = "docs") {
   const root = await temporary(t);
   const git = (...args: string[]) =>
     execFileSync(
@@ -24,7 +24,11 @@ async function fixture(t: TestContext, profile = "lite", recorded = true) {
       ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
       { cwd: root, encoding: "utf8" },
     ).trim();
-  await write(root, "viaferrata.toml", `profile = "${profile}"\ndocuments_root = "docs"\n`);
+  await write(
+    root,
+    "viaferrata.toml",
+    `profile = "${profile}"\ndocuments_root = "${documentsRoot}"\n`,
+  );
   await write(root, ".gitignore", "*.ignored\n/.viaferrata/\n");
   await write(root, "outside", "old");
   await write(root, "src/feature.ts", "old");
@@ -38,7 +42,7 @@ async function fixture(t: TestContext, profile = "lite", recorded = true) {
   const spec = (masks?: string[], checks = ["unit", "lint"]) =>
     write(
       root,
-      directory + "/spec.md",
+      `${documentsRoot}/changes/${id}/spec.md`,
       `---\nid: "${id}/spec"\n${masks ? "scope: " + JSON.stringify(masks) + "\n" : ""}---\n## Definition of Done\n\n~~~yaml\ncompletion_checks: ${JSON.stringify(checks)}\n~~~\n`,
     );
   const record = (digest: string, revision = base) =>
@@ -82,6 +86,66 @@ void test("scope uses one tree order for hashing and requires an explicit accept
   }
   await spec();
   assert.equal(cli("--digest").stdout.trim(), createHash("sha256").update("[]").digest("hex"));
+});
+
+for (const profile of ["lite", "strict"]) {
+  for (const docs of ["viaferrata", "process/docs"]) {
+    void test(`scope excludes the entire ideas directory in every Git layer: ${profile}, ${docs}`, async (t) => {
+      const { root, git, cli, base } = await fixture(t, profile, true, docs);
+      const ideas = docs + "/ideas";
+      const before = cli("--check");
+      assert.equal(before.status, 0, before.text);
+      for (const file of ["README.md", "skip", "hidden", "sub/file"]) {
+        await write(root, ideas + "/" + file, "original");
+      }
+      git("add", ideas);
+      git("commit", "-qm", "add ideas");
+      await write(root, ideas + "/README.md", "staged");
+      git("add", ideas);
+      await write(root, ideas + "/README.md", "unstaged");
+      await fs.rename(path.join(root, ideas, "sub/file"), path.join(root, ideas, "sub/new"));
+      await fs.symlink("README.md", path.join(root, ideas, "link"));
+      git("update-index", "--skip-worktree", ideas + "/skip");
+      git("update-index", "--assume-unchanged", ideas + "/hidden");
+      git("update-index", "--add", "--cacheinfo", `160000,${base},${ideas}/module`);
+      const blob = git("rev-parse", "HEAD:outside");
+      execFileSync("git", ["update-index", "--index-info"], {
+        cwd: root,
+        input: `100644 ${blob} 1\t${ideas}/conflict\n100644 ${blob} 2\t${ideas}/conflict\n`,
+      });
+      const after = cli("--check");
+      assert.equal(after.status, 0, after.text);
+      assert.equal(after.stdout, before.stdout);
+      await write(root, docs + "/ideas-old/new", "outside");
+      await write(root, "ideas/new", "outside");
+      const refused = cli("--check");
+      assert.equal(refused.status, 2, refused.text);
+      assert.ok(refused.stderr.includes(`untracked: "${docs}/ideas-old/new"`));
+      assert.match(refused.stderr, /untracked: "ideas\/new"/);
+      assert.ok(!refused.stderr.includes(ideas + "/"));
+    });
+  }
+}
+
+void test("scope checks only the external endpoints of moves across ideas", async (t) => {
+  const { root, git, cli } = await fixture(t);
+  await write(root, "docs/ideas/one", "one");
+  await write(root, "docs/ideas/two", "two");
+  git("add", "docs/ideas");
+  git("commit", "-qm", "add ideas");
+  git("mv", "src/feature.ts", "docs/ideas/from-src");
+  git("mv", "docs/ideas/one", "src/feature.txt");
+  const allowed = cli("--check");
+  assert.equal(allowed.status, 0, allowed.text);
+  // Two external paths and the untracked Spec.
+  assert.match(allowed.stdout, /Записей путей: 3\./);
+  git("mv", "outside", "docs/ideas/from-outside");
+  git("mv", "docs/ideas/two", "forbidden");
+  const refused = cli("--check");
+  assert.equal(refused.status, 2, refused.text);
+  assert.match(refused.stderr, /staged: "outside"/);
+  assert.match(refused.stderr, /staged: "forbidden"/);
+  assert.doesNotMatch(refused.stderr, /docs\/ideas/);
 });
 
 void test("scope names every Git layer, including opposite edits and both rename directions", async (t) => {
@@ -339,6 +403,7 @@ void test("recover restores both digests at the explicit base before checking pa
     await write(root, name, "changed");
     git("commit", "-qam", "advance HEAD");
     const index = git("ls-files", "--stage");
+    await write(root, "docs/ideas/note.md", "idea");
     const result = cli("--recover", outside ? base : base.slice(0, 10));
     assert.equal(result.status, outside ? 2 : 0, result.text);
     assert.match(result.stdout, /approval\.yaml восстановлен/);

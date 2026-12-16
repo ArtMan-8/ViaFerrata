@@ -364,6 +364,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
       ].join("\n"),
     ),
   );
+  await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();
   assert.equal(first.status, 0, first.text);
   assert.equal(
@@ -381,6 +382,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const scope = run(["scope", change, "--check"], root);
   assert.equal(scope.status, 2, scope.text);
   assert.match(scope.stderr, /E_SCOPE:[\s\S]*untracked: "other\/notes\.txt" — путь вне scope\./);
+  assert.doesNotMatch(scope.stderr, /ideas/);
   assert.deepEqual(await readPlan(), completed);
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);

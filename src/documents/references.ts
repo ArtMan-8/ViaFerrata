@@ -65,40 +65,31 @@ export function validateReferences(
         continue;
       }
 
-      const removed =
-        target.type === "srs" &&
-        target.local &&
-        [...index.documents.values()].some((candidate) => {
-          const plan = candidate.metadata?.identity.change
-            ? index.bundles.get(candidate.metadata.identity.change)?.get("plan")
-            : undefined;
-
-          return (
-            plan?.metadata?.fields.execution === "completed" &&
-            candidate.body?.deltas?.some(
-              (item) => item.operation === "remove" && item.target === ref.value && item.before,
-            )
-          );
-        });
-
       if (!exists && historical && target.type === "srs" && target.local) {
-        collector.add(
-          referenceRules.historicalRevision,
-          removed
-            ? `${ref.value}: идентичность и Before найдены в дельте remove; редакция на момент события не доказана, используйте Git.`
-            : `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
-          ref.offset,
-        );
+        const removed =
+          target.local.startsWith("R-") &&
+          [...index.documents.values()].some((candidate) => {
+            const plan = candidate.metadata?.identity.change
+              ? index.bundles.get(candidate.metadata.identity.change)?.get("plan")
+              : undefined;
+
+            return (
+              plan?.metadata?.fields.execution === "completed" &&
+              candidate.body?.deltas?.some(
+                (item) => item.operation === "remove" && item.target === ref.value && item.before,
+              )
+            );
+          });
+
+        if (!removed) {
+          collector.add(
+            referenceRules.historicalRevision,
+            `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
+            ref.offset,
+          );
+        }
 
         continue;
-      }
-
-      if (exists && historical && target.type === "srs" && target.local && !delta) {
-        collector.add(
-          referenceRules.historicalRevision,
-          `${ref.value}: текущий ID не подтверждает историческую редакцию; используйте дельту или Git.`,
-          ref.offset,
-        );
       }
 
       const archivedTarget =

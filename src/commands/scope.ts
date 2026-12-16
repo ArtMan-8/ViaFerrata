@@ -195,7 +195,7 @@ export async function checkScope(
   const relative = path.relative(config.root, directory).split(path.sep).join("/");
   const own = new Set(requiredChangeTypes.map((kind) => relative + "/" + kind + ".md"));
   const patterns = masks.map((mask) => mask.split("/"));
-  return changedPaths(config.root, base, (name) => {
+  return changedPaths(config, base, (name) => {
     const parts = name.split("/");
     return own.has(name) || patterns.some((mask) => matches(mask, parts));
   });
