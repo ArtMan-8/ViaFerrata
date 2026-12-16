@@ -64,38 +64,68 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*P-1/);
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
-  for (const [before, after, reason] of [
-    [
-      "subject: test",
-      "subject: build",
-      /E_COMPLETION_BLOCKED:.*№1 в completion_checks.*test.*нет записи/,
-    ],
-    [
-      "checks:",
-      "checks:\n  - {subject: test, outcome: passed, source: CI, revision: inputs}",
-      /test.*несколько записей/,
-    ],
-    ["outcome: passed", "outcome: blocked", /test.*blocked/],
-    ["outcome: passed", "outcome: failed", /test.*failed/],
-    ["revision: inputs", "revision: null", /test.*неизвестна редакция/],
-    ["source: CI", 'source: ""', /E_FIELD/],
-    [
-      "verifies: [AC-1]",
-      "verifies: []",
-      /checks.yaml.*E_COMPLETION_BLOCKED:.*verification-coverage.*AC-1.*Заголовок пустой выгрузки.*выполнить экспорт/,
-    ],
-    ["verifies: [AC-1]", "verifies: [AC-2]", /E_FIELD/],
-  ] as const) {
-    await write(root, results, report.replace(before, after));
+  const advice =
+    "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
+  const failurePrefix = results + ":1:1 E_COMPLETION_BLOCKED: ";
+  const subject = failurePrefix + "Для проверки №1 в completion_checks («test») ";
+  const blocked = report.replace("outcome: passed", "outcome: blocked");
+  const stopped = plan.replace("'in_progress'", "'blocked'");
+  const checkRefusal = async (input: string, message: string, expectedPlan = plan) => {
+    await write(root, results, input);
     const result = cli();
     assert.equal(result.status, 2, result.text);
-    assert.match(result.stderr, reason);
-    assert.equal(
-      await fs.readFile(path.join(root, results), "utf8"),
-      report.replace(before, after),
+    assert.ok(result.stderr.trimEnd().endsWith(message), result.stderr);
+    assert.equal(await fs.readFile(path.join(root, results), "utf8"), input);
+    assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), expectedPlan);
+  };
+  await write(root, dir + "plan.md", stopped);
+  await checkRefusal(
+    blocked,
+    dir + "plan.md:1:1 E_COMPLETION_BLOCKED: Для завершения требуется in_progress.",
+    stopped,
+  );
+  await write(root, dir + "plan.md", plan);
+  for (const outcome of ["blocked", "failed", "unknown"]) {
+    await checkRefusal(
+      report.replace("outcome: passed", "outcome: " + outcome),
+      subject + `исход «${outcome}». Выясните причину. ` + advice,
     );
-    assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   }
+  await checkRefusal(
+    blocked.replace("revision: inputs", "revision: null"),
+    subject + "исход «blocked». Выясните причину. " + advice,
+  );
+  await checkRefusal(
+    report.replace("subject: test", "subject: build"),
+    subject + "нет записи. " + advice,
+  );
+  await checkRefusal(
+    report.replace(
+      "checks:",
+      "checks:\n  - {subject: test, outcome: passed, source: CI, revision: inputs}",
+    ),
+    subject + "несколько записей. Сверьте результаты и оставьте одну актуальную запись.",
+  );
+  await checkRefusal(
+    report.replace("revision: inputs", "revision: null"),
+    subject + "неизвестна редакция. Установите проверенные входы. " + advice,
+  );
+  await checkRefusal(
+    report.replace("source: CI", 'source: ""'),
+    results + ":1:1 E_FIELD: Проверьте subject, outcome, source и revision записи checks.",
+  );
+  await checkRefusal(
+    report.replace("verifies: [AC-1]", "verifies: []"),
+    failurePrefix +
+      "[verification-coverage] Нет успешной проверки для AC-1: Заголовок пустой выгрузки. " +
+      "Verification: выполнить экспорт пустого списка и сравнить байты с ожидаемой строкой.\n" +
+      "Сопоставьте ожидаемый результат с фактическим. Укажите в verifies только подтверждённые критерии. " +
+      advice,
+  );
+  await checkRefusal(
+    report.replace("verifies: [AC-1]", "verifies: [AC-2]"),
+    results + ":1:1 E_FIELD: Проверьте ID критериев в verifies.",
+  );
   await write(root, results, report);
   const intentPath = dir + "intent.md";
   const intent = await fs.readFile(path.join(root, intentPath), "utf8");
@@ -134,10 +164,20 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, results, report + "checks: []\n");
   assert.match(cli().stderr, /E_YAML/);
   await fs.unlink(path.join(root, results));
-  assert.match(cli().stderr, /checks.yaml.*E_DOCUMENT_NOT_FOUND/);
+  const missing = cli();
+  assert.equal(missing.status, 2);
+  assert.ok(
+    missing.stderr
+      .trimEnd()
+      .endsWith(results + ":1:1 E_DOCUMENT_NOT_FOUND: Восстановите входные данные задачи."),
+    missing.stderr,
+  );
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
+  await assert.rejects(fs.stat(path.join(root, results)), { code: "ENOENT" });
   await write(root, results, report);
   const covered = cli();
   assert.equal(covered.status, 0, covered.text);
+  assert.equal(await fs.readFile(path.join(root, results), "utf8"), report);
   assert.equal(
     await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
     plan.replace("'in_progress'", "completed"),

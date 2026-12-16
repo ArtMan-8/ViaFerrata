@@ -112,9 +112,12 @@ function excerpt(value: string) {
   return text.length > 200 ? text.slice(0, 200) + "…" : text;
 }
 
+const retryAdvice =
+  "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
+
 function checkFailure(matches: Record<string, unknown>[]) {
   if (!matches.length) {
-    return "нет записи. Выполните проверку или укажите применимый результат.";
+    return "нет записи. " + retryAdvice;
   }
 
   if (matches.length > 1) {
@@ -123,10 +126,10 @@ function checkFailure(matches: Record<string, unknown>[]) {
 
   const [record] = matches;
   if (record.outcome !== "passed") {
-    return `исход «${excerpt(String(record.outcome))}». Выясните причину и повторите проверку.`;
+    return `исход «${excerpt(String(record.outcome))}». Выясните причину. ${retryAdvice}`;
   }
 
-  return "неизвестна редакция. Установите проверенные входы или повторите проверку.";
+  return "неизвестна редакция. Установите проверенные входы. " + retryAdvice;
 }
 
 function verifyReport(
@@ -197,7 +200,7 @@ function verifyReport(
         : `См. ${intent.file}:${criterion?.line ?? 1}`;
       throw new CommandError(
         coverageRules.verificationCoverage,
-        `Нет успешной проверки для ${ac}${title}. ${hint}\nСопоставьте ожидаемый результат с фактическим. Выполните недостающую проверку и укажите в verifies только подтверждённые критерии.`,
+        `Нет успешной проверки для ${ac}${title}. ${hint}\nСопоставьте ожидаемый результат с фактическим. Укажите в verifies только подтверждённые критерии. ${retryAdvice}`,
         input.file,
       );
     }
