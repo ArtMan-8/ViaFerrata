@@ -17,6 +17,7 @@ import type { ParsedDocument } from "../documents/types.ts";
 import { checkPath, writeAndClose } from "../filesystem.ts";
 import { coverageRules } from "../rules/coverage.ts";
 import { readChangeInput, type ChangeInput } from "./change-input.ts";
+import { prepareTransfers, publishTransfers } from "./completed-deltas.ts";
 import { completionChecks, completionDigest } from "./completion-checks.ts";
 import { readScopeCheck } from "./scope-approval.ts";
 import { baseConfig } from "./scope.git.ts";
@@ -378,7 +379,13 @@ export async function completeChange(
     config.enabledRules.has("verification-coverage"),
   );
 
+  const { base } = readScopeCheck(accepted.data.scope_check, accepted.file);
+  const edit = await prepareTransfers(change, base, project.index, project.transfers);
   await writeCompleted(plan);
+  if (edit) {
+    await publishTransfers(edit);
+  }
+
   const result = change + ": completed.";
   return hasDelta
     ? result +

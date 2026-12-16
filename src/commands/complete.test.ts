@@ -315,6 +315,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
     plan.replace("'in_progress'", "completed"),
   );
   assert.equal(result.stdout.trim(), change + ": completed.");
+  await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
+    code: "ENOENT",
+  });
   const repeated = cli();
   assert.equal(repeated.status, 0, repeated.text);
   assert.equal(repeated.stdout.trim(), change + ": уже completed.");
@@ -369,6 +372,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
       ": completed.\nСверьте дельту с SRS, внесите изменения и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate.",
   );
   const readPlan = () => fs.readFile(path.join(root, dir, "plan.md"));
+  await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
+    code: "ENOENT",
+  });
   const completed = await readPlan();
   assert.equal(completed.toString(), plan.replace("'in_progress'", "completed"));
   await write(root, "other/notes.txt", "outside scope");

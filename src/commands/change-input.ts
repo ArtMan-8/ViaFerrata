@@ -33,7 +33,11 @@ export function parseChangeInput(bytes: Buffer, file: string) {
   return { document, data: data as Record<string, unknown> };
 }
 
-export function changeInputPath(root: string, change: string, name: "approval" | "checks") {
+export function changeInputPath(
+  root: string,
+  change: string,
+  name: "approval" | "checks" | "completed-deltas",
+) {
   return path.join(root, ".viaferrata", "changes", change, name + ".yaml");
 }
 

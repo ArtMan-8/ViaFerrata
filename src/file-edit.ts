@@ -83,7 +83,11 @@ export async function unchanged(edit: Pick<Edit, "file" | "before">, io: FileEdi
 export async function applyEdit(
   edit: Edit,
   io: FileEditIO,
-  options: { command: "init" | "scope"; completed?: string[]; verifyInputs?: () => Promise<void> },
+  options: {
+    command: "init" | "scope" | "complete";
+    completed?: string[];
+    verifyInputs?: () => Promise<void>;
+  },
 ) {
   const temporary = path.join(
     path.dirname(edit.file),

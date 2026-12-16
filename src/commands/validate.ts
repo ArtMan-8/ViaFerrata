@@ -13,9 +13,11 @@ import type { ParsedDocument, DocumentIndex } from "../documents/types.ts";
 import { archiveRules } from "../rules/archive.ts";
 import { coverageRules } from "../rules/coverage.ts";
 import { identityRules } from "../rules/identity.ts";
+import { inspectTransfers } from "./completed-deltas.ts";
 import { compareDeltas } from "./current.ts";
 
 export interface ValidationResult {
+  transfers: Awaited<ReturnType<typeof inspectTransfers>>;
   deltas: ReturnType<typeof compareDeltas>;
   documents: ParsedDocument[];
   index: DocumentIndex<ParsedDocument>;
@@ -183,12 +185,13 @@ export async function validateProject(config: Config): Promise<ValidationResult>
 
   const indexed = buildDocumentIndex(documents, discovered.value.changeDirectories);
   const relations = indexRelations(documents);
-  const deltas = compareDeltas(indexed.value);
+  const transfers = await inspectTransfers(config.root, indexed.value);
+  const deltas = compareDeltas(indexed.value, transfers.confirmed);
   diagnostics.push(...deltas.diagnostics);
   diagnostics.push(
     ...indexed.diagnostics,
     ...validateBundles(indexed.value, path.relative(config.root, config.directories.changes)),
-    ...validateReferences(documents, indexed.value),
+    ...validateReferences(documents, indexed.value, transfers),
     ...relations.diagnostics,
     ...validateArchiveChanges(documents, indexed.value),
     ...(config.enabledRules.has(coverageRules.planRequirementCoverage.id)
@@ -199,6 +202,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
   return {
     documents,
     index: indexed.value,
+    transfers,
     deltas,
     incoming: relations.incoming,
     diagnostics: sortDiagnostics(diagnostics),

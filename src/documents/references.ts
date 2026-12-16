@@ -3,11 +3,15 @@ import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
 import { requiredChangeTypes } from "./schema.ts";
 import { addressIdentity } from "./schema.ts";
-import type { ParsedDocument, DocumentIndex } from "./types.ts";
+import type { ParsedDocument, DocumentIndex, RequirementDelta } from "./types.ts";
 
 export function validateReferences(
   documents: readonly ParsedDocument[],
   index: DocumentIndex<ParsedDocument>,
+  transfers?: {
+    confirmed: ReadonlySet<RequirementDelta>;
+    reasons: ReadonlyMap<RequirementDelta, string>;
+  },
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const doc of documents) {
@@ -57,7 +61,7 @@ export function validateReferences(
               (item) => item.target === ref.value && item.offset === ref.offset,
             )
           : undefined;
-      if (!exists && delta?.operation === "add") {
+      if (!exists && delta && (delta.operation === "add" || transfers?.confirmed.has(delta))) {
         continue;
       }
 
@@ -110,7 +114,9 @@ export function validateReferences(
       if (!exists) {
         collector.add(
           referenceRules.referenceTarget,
-          `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
+          delta?.operation === "remove"
+            ? `Нет адресата ${ref.value} для Changes дельты remove. ${transfers?.reasons.get(delta) ?? "Для исключения нужен полный согласованный рабочий комплект в in_progress или blocked."} Сверьте дельту и локальную запись исходной задачи.`
+            : `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
           ref.offset,
         );
       }

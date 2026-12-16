@@ -6,7 +6,7 @@ import type { ValidationResult } from "./validate.ts";
 
 type Index = DocumentIndex<ParsedDocument>;
 
-function approvedSrs(doc: ParsedDocument | undefined) {
+export function approvedSrs(doc: ParsedDocument | undefined) {
   return doc?.metadata?.identity.type === "srs" &&
     !doc.archived &&
     doc.metadata.fields.status === "approved"
@@ -21,11 +21,11 @@ interface WorkingDelta {
   delta: RequirementDelta;
 }
 
-function normalize(text?: string) {
+export function normalize(text?: string) {
   return text?.replaceAll("\r\n", "\n");
 }
 
-export function compareDeltas(index: Index) {
+export function compareDeltas(index: Index, confirmed: ReadonlySet<RequirementDelta>) {
   const workingSpecs = new Set<string>();
   const working: WorkingDelta[] = [];
   for (const [change, bundle] of index.bundles) {
@@ -60,7 +60,8 @@ export function compareDeltas(index: Index) {
             normalize(d.after) !== normalize(delta.after)),
       );
 
-      const applied = execution === "completed" && text === normalize(delta.after);
+      const applied =
+        confirmed.has(delta) || (execution === "completed" && text === normalize(delta.after));
       let result = applied ? "совпадает с результатом переноса" : "ожидает переноса";
       if (other || (!applied && text !== normalize(delta.before))) {
         const reason = other

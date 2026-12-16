@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import test from "node:test";
 
+import { parseChangeInput } from "../commands/change-input.ts";
+import { completeChange } from "../commands/complete.ts";
+import { currentReport } from "../commands/current.ts";
 import { createDraft } from "../commands/new.ts";
+import { checkScope } from "../commands/scope.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
 import { exitCode } from "../diagnostics.ts";
-import { project, write, snapshot, edit, run } from "./helpers.ts";
+import { cli, execute, project, write, snapshot, edit, run } from "./helpers.ts";
 
 function document(id: string, body: string, fields = "status: approved\n") {
   return `---\nid: ${id}\n${fields}created: "2026-11-21"\nupdated: "2026-11-21"\n---\n# Экспорт\n\n${body}\n`;
@@ -328,4 +335,554 @@ void test("vf new example becomes a validated delta only after the author activa
     ),
   );
   assert.equal((await relevant()).filter((d) => d.code === "E_REFERENCE_TARGET").length, 2);
+});
+
+const change = "change-000001";
+const work = "viaferrata/changes/" + change;
+const archive = "viaferrata/archive/changes/" + change;
+const local = ".viaferrata/changes/" + change;
+const receipt = local + "/completed-deltas.yaml";
+const requirements = "viaferrata/specs/export.md";
+const plan = work + "/plan.md";
+const spec = work + "/spec.md";
+
+function csv(text: string) {
+  return document(
+    "srs-000001",
+    text ? srs.replace("### R-2", "### R-1: CSV\n\n" + text + "\n\n### R-2") : srs,
+  );
+}
+
+async function verifyExport(root: string, revision: number) {
+  await write(
+    root,
+    "export.cjs",
+    revision === 1 ? 'module.exports = "a;b";' : 'module.exports = ["a","b"].join(";");',
+  );
+  await write(
+    root,
+    "test.cjs",
+    'require("node:assert/strict").equal(require("./export.cjs"), "a;b");' +
+      (revision === 1
+        ? ""
+        : '\nrequire("node:assert/strict").equal(require("./export.cjs").length, 3);'),
+  );
+  execFileSync(process.execPath, ["test.cjs"], { cwd: root });
+  await write(
+    root,
+    local + "/checks.yaml",
+    `checks:
+  - {subject: test, outcome: passed, source: node test.cjs, revision: "export.cjs and test.cjs v${revision}", verifies: [AC-1]}
+`,
+  );
+  await edit(root, plan, (s) => s.replace("[ ] P-1", "[x] P-1"));
+}
+
+async function consumer(t: TestContext, operation: string, profile = "lite", permit = false) {
+  const root = await project(t, false);
+  await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
+  await write(root, ".gitignore", "/.viaferrata/\n");
+  await write(root, requirements, csv(""));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  git("init", "-q");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-qm",
+    "test: set up export",
+  );
+  // R-1 may have existed only in the working SRS, never in the base commit.
+  await write(root, requirements, csv("CSV с запятой."));
+  await write(
+    root,
+    work + "/intent.md",
+    document(
+      change + "/intent",
+      `## Goal
+Выгрузить пару значений.
+## Constraints
+Сохранить порядок.
+## Context
+${permit ? "При прерывании вернуть известный Intent." : "Экспорт CSV."}
+## Acceptance Criteria
+
+### AC-1: Пара
+
+Получить a;b.
+
+- Covers:
+  - [${change}/spec/R-1]
+- Verification: node test.cjs`,
+    ),
+  );
+  await write(
+    root,
+    spec,
+    document(
+      change + "/spec",
+      "## Change Boundaries\nЭкспорт пары.\n\n" +
+        delta(operation) +
+        "\n\n## Definition of Done\n\n```yaml\ncompletion_checks: [test]\n```",
+      `status: approved
+scope:
+${permit ? "  - " + archive + "/intent.md\n" : ""}  - ${requirements}
+  - export.cjs
+  - test.cjs
+`,
+    ),
+  );
+  await write(
+    root,
+    plan,
+    document(
+      change + "/plan",
+      `## Steps
+
+### W-1: Экспорт
+
+Execution: sequential
+
+- [ ] P-1: Проверить пару.
+  - Covers:
+    - [${change}/intent/AC-1]`,
+      "status: approved\nexecution: not_started # keep\n",
+    ).replaceAll("\n", "\r\n"),
+  );
+  const config = await loadConfig(root);
+  await checkScope(config, change, "record");
+  await checkScope(config, change, "check");
+  await edit(root, plan, (s) => s.replace("not_started", "in_progress"));
+  await verifyExport(root, 1);
+  return { root, config };
+}
+
+async function transfer(t: TestContext, operation: string, profile = "lite", permit = false) {
+  const { root, config } = await consumer(t, operation, profile, permit);
+  const previous = await fs.readFile(path.join(root, plan), "utf8");
+  const result = run(["complete", change], root);
+  assert.equal(result.status, 0, result.text);
+  assert.equal(
+    await fs.readFile(path.join(root, plan), "utf8"),
+    previous.replace("in_progress", "completed"),
+  );
+  await write(root, requirements, csv(operation === "remove" ? "" : "CSV с точкой с запятой."));
+  // Rewriting the original bytes can leave Git’s stat cache stale.
+  execFileSync("git", ["diff", "--raw"], { cwd: root });
+  return { root, config };
+}
+
+void test("archive recovery distinguishes placement, scope and ownership", async (t) => {
+  for (const scenario of [
+    "whole",
+    "spec",
+    "intent",
+    "occupied",
+    "unknown",
+    "return",
+    "archive occupied",
+  ]) {
+    await t.test(scenario, async (sub) => {
+      const { root, config } = await transfer(
+        sub,
+        "remove",
+        "lite",
+        ["occupied", "unknown", "return", "archive occupied"].includes(scenario),
+      );
+      const original = await snapshot(path.join(root, work));
+      const destination = path.join(root, archive);
+      if (scenario !== "whole") {
+        await fs.mkdir(destination, { recursive: true });
+        const name = scenario === "spec" ? "spec.md" : "intent.md";
+        const from = path.join(root, work, name);
+        const to = path.join(destination, name);
+        await assert.rejects(fs.lstat(to), { code: "ENOENT" });
+        await fs.rename(from, to);
+        if (scenario === "occupied") {
+          await fs.writeFile(from, (await fs.readFile(to, "utf8")) + "\nИная версия.\n");
+        }
+        if (scenario === "unknown") {
+          await fs.appendFile(to, "\nНеизвестная правка.\n");
+        }
+        const before = await snapshot(root);
+        const partial = await check(root);
+        const codes = partial.diagnostics.map((d) => d.code);
+        assert(codes.includes("E_ARCHIVE_STATE") && !codes.includes("W_SYNC_PENDING"));
+        if (scenario === "occupied") {
+          assert.throws(() => currentReport(partial), { code: "E_DUPLICATE_ID" });
+        } else {
+          assert.equal(currentReport(partial).includes(change), scenario !== "spec");
+        }
+        const scope = checkScope(config, change, "check");
+        if (scenario === "spec") {
+          await assert.rejects(scope, { code: "E_DOCUMENT_NOT_FOUND" });
+        } else if (scenario === "intent") {
+          await assert.rejects(scope, {
+            code: "E_SCOPE",
+            message: /untracked: .*archive.*intent\.md/,
+          });
+        } else {
+          await scope;
+        }
+        assert.deepEqual(await snapshot(root), before);
+        if (scenario !== "return" && scenario !== "archive occupied") {
+          return;
+        }
+        assert.equal((await snapshot(destination))[name].content, original[name].content);
+        await assert.rejects(fs.lstat(from), { code: "ENOENT" });
+        await fs.rename(to, from);
+        assert.deepEqual(await fs.readdir(destination), []);
+      }
+      await checkScope(config, change, "check");
+      assert((await check(root)).diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+      if (scenario === "whole") {
+        await fs.mkdir(path.dirname(destination), { recursive: true });
+        await assert.rejects(fs.lstat(destination), { code: "ENOENT" });
+        await fs.rename(path.join(root, work), destination);
+      } else {
+        if (scenario === "archive occupied") {
+          await fs.writeFile(path.join(destination, "intent.md"), "Чужой файл");
+          const before = await snapshot(root);
+          assert.deepEqual(await fs.readdir(destination), ["intent.md"]);
+          await checkScope(config, change, "check");
+          assert.deepEqual(await snapshot(root), before);
+          return;
+        }
+        for (const name of Object.keys(original)) {
+          await assert.rejects(fs.lstat(path.join(destination, name)), { code: "ENOENT" });
+          await fs.rename(path.join(root, work, name), path.join(destination, name));
+        }
+      }
+      assert.deepEqual(await snapshot(destination), original);
+      const final = await check(root);
+      assert.equal(exitCode(final.diagnostics), 0);
+      assert(!final.diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+      assert(!currentReport(final).includes(change));
+    });
+  }
+});
+
+for (const profile of ["lite", "strict"]) {
+  for (const operation of ["remove", "modify"]) {
+    void test(`reopen transferred ${operation} in ${profile}`, async (t) => {
+      const { root, config } = await transfer(t, operation, profile);
+      const record = await fs.readFile(path.join(root, receipt), "utf8");
+      const completed = await check(root);
+      const clean = await project(t, false);
+      await fs.cp(path.join(root, "viaferrata"), path.join(clean, "viaferrata"), {
+        recursive: true,
+      });
+      await fs.copyFile(path.join(root, "viaferrata.toml"), path.join(clean, "viaferrata.toml"));
+      const without = await check(clean);
+      assert.deepEqual(without.diagnostics, completed.diagnostics);
+      assert.equal(currentReport(without), currentReport(completed));
+      assert.match(
+        await completeChange(await loadConfig(clean), change, () => {}),
+        /уже completed/,
+      );
+      await assert.rejects(fs.stat(path.join(clean, receipt)), { code: "ENOENT" });
+      assert(completed.diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+      assert.equal(
+        completed.diagnostics.some((d) => d.code === "W_HISTORICAL_REVISION"),
+        operation === "remove",
+      );
+      await checkScope(config, change, "check");
+      await edit(root, plan, (s) => s.replace("completed", "in_progress").replace("[x]", "[ ]"));
+      await checkScope(config, change, "check");
+      const complete = () => completeChange(config, change, () => {});
+      await assert.rejects(complete, { code: "E_COMPLETION_BLOCKED", message: /P-1/ });
+      await edit(root, plan, (s) => s.replace("in_progress", "blocked"));
+      assert.match(currentReport(await check(root)), /blocked.*совпадает/);
+      await assert.rejects(complete, { code: "E_COMPLETION_BLOCKED", message: /in_progress/ });
+      await edit(root, plan, (s) => s.replace("blocked", "in_progress"));
+      await verifyExport(root, 2);
+      const current = await check(root);
+      const result = run(["complete", change], root);
+      assert.equal(result.status, 0, result.text);
+      assert.match(currentReport(current), /in_progress.*совпадает с результатом переноса/);
+      assert.deepEqual(current.diagnostics, []);
+      assert.equal(await fs.readFile(path.join(root, receipt), "utf8"), record);
+      assert((await check(root)).diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
+      for (const dir of [root, clean]) {
+        await fs.mkdir(path.dirname(path.join(dir, archive)), { recursive: true });
+        await fs.rename(path.join(dir, work), path.join(dir, archive));
+      }
+      const archived = await check(root);
+      assert.equal(exitCode(archived.diagnostics), 0);
+      assert.deepEqual((await check(clean)).diagnostics, archived.diagnostics);
+      assert(!currentReport(archived).includes(change));
+    });
+  }
+}
+
+async function reopen(t: TestContext, op = "remove") {
+  const { root, config } = await transfer(t, op);
+  await edit(root, plan, (s) => s.replace("completed", "in_progress"));
+  return { root, complete: () => completeChange(config, change, () => {}) };
+}
+
+void test("only the exact verified remove is exempt in an approved working change", async (t) => {
+  const { root } = await reopen(t);
+  const read = (file: string) => fs.readFile(path.join(root, file), "utf8");
+  const missing = async () => {
+    const result = await check(root);
+    const errors = result.diagnostics.filter(
+      (d) => d.code === "E_REFERENCE_TARGET" && d.file === spec,
+    );
+    assert.equal(errors.length, 1, JSON.stringify(result.diagnostics));
+    assert.match(errors[0].message, /srs-000001\/R-[19]/);
+    return errors[0];
+  };
+  const original = await read(spec);
+  await write(root, spec, original + "\n[srs-000001/R-1]\n");
+  assert.equal((await missing()).line, original.split("\n").length + 1);
+  const savedPlan = await read(plan);
+  const refused = run(["complete", change], root);
+  assert.equal(refused.status, 2, refused.text);
+  assert.match(refused.stderr, /spec\.md:.*E_REFERENCE_TARGET/);
+  assert.equal(await read(plan), savedPlan);
+  await write(root, spec, original);
+  for (const [file, from, to] of [
+    [receipt, change, "change-000002"],
+    [receipt, "base: ", "base: 1"],
+    [receipt, "digests:", "bad:"],
+    [receipt, "change:", "change: ["],
+    [plan, "in_progress", "not_started"],
+    [work + "/intent.md", "approved", "draft"],
+    [requirements, "approved", "draft"],
+    [spec, "R-1: CSV", "R-5: CSV"],
+    [spec, "CSV с запятой.", "Иная редакция."],
+    [spec, "srs-000001/R-1", "srs-000001/R-9"],
+    [spec, "operation: remove", "operation: modify\nafter: новое"],
+    [spec, "before:", "wrong:"],
+  ]) {
+    const saved = await read(file);
+    assert(saved.includes(from));
+    await write(root, file, saved.replace(from, to));
+    await missing();
+    await write(root, file, saved);
+  }
+  for (const file of [requirements, work + "/intent.md", local + "/approval.yaml"]) {
+    await fs.rename(path.join(root, file), path.join(root, "saved"));
+    await missing();
+    await fs.rename(path.join(root, "saved"), path.join(root, file));
+  }
+  assert.deepEqual((await check(root)).diagnostics, []);
+  await bundle(root, "viaferrata/changes/change-000002", "not_started", delta("add"));
+  const conflicts = (await check(root)).diagnostics.filter((d) => d.code === "W_DELTA_CONFLICT");
+  assert(conflicts.some((d) => d.file === spec && d.message.includes("change-000002")));
+});
+
+void test("another copy needs the record for remove, modify only warns", async (t) => {
+  for (const operation of ["remove", "modify"]) {
+    const { root } = await reopen(t, operation);
+    const copy = await project(t, false);
+    await fs.cp(root, copy, { recursive: true, filter: (src) => src !== path.join(root, receipt) });
+    const config = await loadConfig(copy);
+    const complete = () => completeChange(config, change, () => {});
+    const result = await check(copy);
+    assert(result.diagnostics.some((d) => d.code === "W_DELTA_CONFLICT"));
+    if (operation === "remove") {
+      await assert.rejects(complete, {
+        code: "E_REFERENCE_TARGET",
+        message: /completed-deltas.yaml/,
+      });
+      await fs.copyFile(path.join(root, receipt), path.join(copy, receipt));
+    }
+    await complete();
+    if (operation === "modify") {
+      await assert.rejects(fs.stat(path.join(copy, receipt)), { code: "ENOENT" });
+    }
+  }
+});
+
+void test("verified deltas do not bypass the report, scope or ordinary links", async (t) => {
+  for (const failure of ["report", "scope", "link"]) {
+    const { root, complete } = await reopen(t);
+    if (failure === "report") {
+      await write(root, local + "/checks.yaml", "checks: []\n");
+    }
+    if (failure === "scope") {
+      await write(root, "unexpected", "outside");
+    }
+    if (failure === "link") {
+      await fs.appendFile(path.join(root, work, "intent.md"), "\n[srs-000001/R-1]\n");
+    }
+    const saved = await snapshot(root);
+    await assert.rejects(complete, {
+      code:
+        failure === "report"
+          ? "E_COMPLETION_BLOCKED"
+          : failure === "scope"
+            ? "E_SCOPE"
+            : "E_REFERENCE_TARGET",
+    });
+    assert.deepEqual(await snapshot(root), saved);
+  }
+});
+
+void test("two deltas keep independent digests across rework and line endings", async (t) => {
+  const { root, config } = await consumer(t, "remove");
+  const second = delta(
+    "modify",
+    "srs-000001/R-2",
+    "Экспорт должен поддерживать JSON.",
+    "Новый JSON.",
+  )
+    .replace("## Requirements", "")
+    .replace("R-1: CSV", "R-2: JSON");
+  await edit(root, spec, (s) => s.replace("## Definition", second + "\n\n## Definition"));
+  const complete = () => completeChange(config, change, () => {});
+  const sums = async () => {
+    const list: unknown = parseChangeInput(await fs.readFile(path.join(root, receipt)), receipt)
+      .data.digests;
+    assert(Array.isArray(list) && list.every((v: unknown): v is string => typeof v === "string"));
+    return list;
+  };
+  await complete();
+  const initial = await sums();
+  assert.equal(initial.length, 2);
+  await edit(root, plan, (s) => s.replace("completed", "in_progress"));
+  await write(
+    root,
+    requirements,
+    csv("").replace("Экспорт должен поддерживать JSON.", "Новый JSON."),
+  );
+  await edit(root, spec, (s) => s.replaceAll("\n", "\r\n"));
+  assert.deepEqual((await check(root)).diagnostics, []);
+  await edit(root, spec, (s) => s.replace("Новый JSON.", "Другой JSON."));
+  const result = await check(root);
+  assert.deepEqual(
+    result.diagnostics.map((d) => d.code),
+    ["W_DELTA_CONFLICT"],
+  );
+  assert.match(result.diagnostics[0].message, /R-2/);
+  await complete();
+  assert.deepEqual(await sums(), [initial[0]]);
+});
+
+void test("complete preserves invalid local records before the Plan transition", async (t) => {
+  const { root, config } = await consumer(t, "remove");
+  const file = path.join(root, receipt);
+  const previous = await fs.readFile(path.join(root, plan), "utf8");
+  const complete = () => completeChange(config, change, () => {});
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  for (const [content, code] of [
+    ["change: [", "E_YAML"],
+    [JSON.stringify({ change, base, digests: ["bad"] }), "E_FIELD"],
+    [JSON.stringify({ change: "change-999999", base, digests: [] }), "E_CONFLICT"],
+    [JSON.stringify({ change, base: "1".repeat(40), digests: [] }), "E_CONFLICT"],
+  ]) {
+    await write(root, receipt, content);
+    await assert.rejects(complete, { code });
+    assert.equal(await fs.readFile(file, "utf8"), content);
+    assert.equal(await fs.readFile(path.join(root, plan), "utf8"), previous);
+  }
+  await fs.rename(file, file + ".original");
+  await fs.symlink(file + ".original", file);
+  const before = await snapshot(root);
+  await assert.rejects(complete, { code: "E_UNSUPPORTED" });
+  assert.deepEqual(await snapshot(root), before);
+});
+
+for (const failure of ["plan", "publish", "replace", "race", "cleanup"]) {
+  void test(`completed delta publication failure: ${failure}`, async (t) => {
+    const { root, config } = await consumer(t, "remove");
+    const file = path.join(root, receipt);
+    const planFile = path.join(root, plan);
+    const original = await fs.readFile(planFile, "utf8");
+    const previous = JSON.stringify({
+      change,
+      base: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
+      digests: [],
+    });
+    const replace = failure === "replace" || failure === "race";
+    if (replace) {
+      await write(root, receipt, previous);
+    }
+    const complete = () => completeChange(config, change, () => {});
+    const fail = () => {
+      throw Object.assign(new Error("test failure"), { code: "EIO" });
+    };
+    if (failure === "plan" || failure === "race") {
+      const open = fs.open;
+      t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+        if (failure === "plan" && String(args[0]).includes(".complete-")) {
+          await fs.appendFile(planFile, "edit");
+        }
+        if (failure === "race" && String(args[0]).includes(".vf-complete-")) {
+          await fs.writeFile(file, "foreign");
+        }
+        return open(...args);
+      });
+    } else if (failure === "replace") {
+      const rename = fs.rename;
+      t.mock.method(fs, "rename", async (...args: Parameters<typeof fs.rename>) => {
+        if (args[1] === file) {
+          fail();
+        }
+        return rename(...args);
+      });
+    } else {
+      t.mock.method(fs, failure === "cleanup" ? "unlink" : "link", fail);
+    }
+    if (failure === "plan") {
+      await assert.rejects(complete, { code: "E_CONFLICT" });
+      assert.equal(await fs.readFile(planFile, "utf8"), original + "edit");
+      await assert.rejects(fs.stat(file), { code: "ENOENT" });
+      return;
+    }
+    await assert.rejects(complete, {
+      code: failure === "race" ? "E_CONFLICT" : "E_IO",
+      file,
+      message:
+        failure === "cleanup"
+          ? /Plan уже завершён.*уже сохранена/
+          : /Plan уже завершён.*не опубликована/,
+    });
+    assert.equal(await fs.readFile(planFile, "utf8"), original.replace("in_progress", "completed"));
+    assert.match(await complete(), /уже completed/);
+    if (failure === "cleanup") {
+      const fields = ["R-1", "remove", "srs-000001/R-1", "CSV с запятой.", null];
+      assert.deepEqual(parseChangeInput(await fs.readFile(file), file).data, {
+        change,
+        base: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
+        digests: [createHash("sha256").update(JSON.stringify(fields)).digest("hex")],
+      });
+    } else {
+      assert(!(await fs.readdir(path.dirname(file))).some((f) => f.startsWith(".vf-complete-")));
+      if (replace) {
+        assert.equal(await fs.readFile(file, "utf8"), failure === "race" ? "foreign" : previous);
+      } else {
+        await assert.rejects(fs.stat(file), { code: "ENOENT" });
+      }
+    }
+  });
+}
+
+void test("interruption after Plan rename cannot publish evidence or repair it on retry", async (t) => {
+  const { root } = await consumer(t, "remove");
+  const hook = `
+    import fs from "node:fs/promises";
+    const rename=fs.rename;
+    fs.rename=async (from,to)=>{
+      await rename(from,to);
+      if(to.endsWith("plan.md")) process.exit(71);
+    };
+  `;
+  const args = ["complete", change];
+  const stopped = execute(
+    process.execPath,
+    ["--import", "data:text/javascript," + encodeURIComponent(hook), cli, ...args],
+    { cwd: root, timeout: 30000 },
+  );
+  assert.equal(stopped.status, 71, stopped.text);
+  assert.match(await fs.readFile(path.join(root, plan), "utf8"), /execution: completed/);
+  await assert.rejects(fs.stat(path.join(root, receipt)), { code: "ENOENT" });
+  const retry = run(args, root);
+  assert.equal(retry.status, 0, retry.text);
+  await assert.rejects(fs.stat(path.join(root, receipt)), { code: "ENOENT" });
 });
