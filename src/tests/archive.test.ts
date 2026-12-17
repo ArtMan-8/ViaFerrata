@@ -190,7 +190,12 @@ void test("only unresolved historical requirements and scenarios warn in validat
   for (const [i, d] of warnings.entries()) {
     assert.equal(d.line, 13 + (i % 2));
     assert.equal(d.column, 1);
-    assert.ok(d.message.startsWith(i % 2 ? "srs-000001/S-2:" : "srs-000002/R-1:"));
+    assert.equal(
+      d.message,
+      i % 2
+        ? "Сценарий srs-000001/S-2 отсутствует в текущей SRS. Для восстановления исторической редакции используйте Git."
+        : "srs-000002/R-1: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.",
+    );
   }
   const validation = run(["validate"], root);
   assert.equal(validation.status, 0, validation.text);

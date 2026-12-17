@@ -58,8 +58,8 @@ export function createdReport(config: Config, id: string, destination: string): 
 
   return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
 ${relative}
-Статус: draft. В Spec укажите scope в метаданных и completion_checks в разделе Definition of Done.
-Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record.`;
+Статус: draft. В метаданных Spec укажите scope, если меняете файлы за пределами трёх документов задачи и каталога идей. Включите путь к каждой изменяемой SRS. Укажите completion_checks в разделе Definition of Done.
+Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record и при успехе сразу vf scope ${id} --check.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {

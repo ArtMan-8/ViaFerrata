@@ -84,7 +84,9 @@ export function validateReferences(
         if (!removed) {
           collector.add(
             referenceRules.historicalRevision,
-            `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
+            target.local.startsWith("S-")
+              ? `Сценарий ${ref.value} отсутствует в текущей SRS. Для восстановления исторической редакции используйте Git.`
+              : `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
             ref.offset,
           );
         }
