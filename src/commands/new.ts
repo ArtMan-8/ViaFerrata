@@ -196,9 +196,13 @@ export async function createDraft(
             ? "E_IO"
             : "E_INTERNAL";
 
+    const advice =
+      code === "E_CONFLICT"
+        ? "Проверьте, что уже создано. Повторите команду, только если нужен ещё один документ или комплект."
+        : "Проверьте путь и повторите команду.";
     failure = new CommandError(
       code,
-      `${id}: ${path.basename(writing)}: ${errorMessage(error)}; проверьте путь и повторите команду.`,
+      `${id}: ${path.basename(writing)}: ${errorMessage(error)}. ${advice}`,
       destination,
       { cause: error },
     );

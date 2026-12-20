@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   fixtureRoot,
+  validationCommands,
   run,
   write,
   snapshot,
@@ -78,6 +79,10 @@ void test(
       const report = command(executable, ["new", type, "Custom *root*"], custom);
       const endDate = new Date().toISOString().slice(0, 10);
       assert.equal(report.includes("completion_checks"), type === "change");
+      if (type !== "change") {
+        assert.match(report, /до создания файловых ссылок.*«Назначение разделов».*--help/i);
+      }
+
       assert(report.includes(path.join("project/docs", dir, type === "change" ? id : id + ".md")));
       for (const form of forms) {
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
@@ -186,12 +191,23 @@ void test(
     const beforeValidation = await snapshot(target);
     const checked = run(["validate"], consumerCwd, executable);
     assert.equal(checked.status, 0, checked.text);
-    assert.match(checked.stdout, /Изменённые пути Git проверяет vf scope --check/);
+    const interrupted = run(["validate"], temp, executable);
+    assert.equal(interrupted.status, 2, interrupted.text);
+    for (const report of [checked.stdout, interrupted.stdout]) {
+      for (const args of validationCommands(report)) {
+        // An absent ID exercises the installed parser without a transition.
+        const result = run(args, consumerCwd, executable);
+        assert.equal(result.status, 2, result.text);
+        assert.match(result.stderr, /E_DOCUMENT_NOT_FOUND/);
+      }
+    }
+
     assert.deepEqual(await snapshot(target), beforeValidation);
     const after = await snapshot(target);
     for (const name of Object.keys(original)) {
       assert.deepEqual(after[name], original[name]);
     }
+
     command(executable, ["init", target], temp);
     command(executable, ["validate"], consumerCwd);
     assert.deepEqual(await snapshot(target), after);
@@ -241,6 +257,11 @@ void test(
       await fs.cp(path.join(fixtureRoot, "base"), projectRoot, { recursive: true });
       await write(projectRoot, "viaferrata.toml", `profile = "${profile}"\n`);
       command(movedExecutable, ["init", projectRoot], temp);
+      if (profile === "lite") {
+        await edit(projectRoot, "viaferrata/specs/export.md", (s) =>
+          s.replace("draft", "approved"),
+        );
+      }
       command("git", ["init", "-q"], projectRoot);
       command("git", ["add", "."], projectRoot);
       command(
@@ -264,6 +285,20 @@ void test(
         bundle + "spec.md",
         (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n",
       );
+      if (profile === "lite") {
+        const removal = [
+          "## Requirements",
+          "",
+          "### R-1: Заголовок",
+          "",
+          "```yaml",
+          "operation: remove",
+          "changes: srs-000007/R-1",
+          "before: CSV содержит колонки id,name и строку заголовка даже при отсутствии записей.",
+          "```",
+        ].join("\n");
+        await edit(projectRoot, bundle + "spec.md", (s) => s.replace("## Requirements", removal));
+      }
       command(movedExecutable, ["scope", id, "--record"], projectRoot);
       const record = {
         subject: "test",
@@ -292,6 +327,10 @@ void test(
         );
       }
       assert.match(command(movedExecutable, ["complete", id], projectRoot), /completed/);
+      assert.match(
+        command(movedExecutable, ["complete", id, "--check-deltas"], projectRoot),
+        profile === "lite" ? /R-1 remove srs-000007\/R-1 — найдено/ : /Нет дельт modify или remove/,
+      );
       assert.deepEqual((await fs.readdir(path.join(projectRoot, bundle))).sort(), [
         "intent.md",
         "plan.md",
@@ -377,7 +416,12 @@ async function verifyLaunchModes(temp: string, tarball: string) {
     }
     const templates = help.match(/^Руководство форм: (.+)$/m)?.[1];
     assert(templates, help);
-    assert((await fs.readFile(templates, "utf8")).length > 0);
+    const check = "vf complete change-NNNNNN --check-deltas";
+    assert(help.includes(check));
+    const section = (await fs.readFile(templates, "utf8"))
+      .split("### Подтверждение дельт\n")[1]
+      ?.split("\n##")[0];
+    assert(section?.includes(check));
     ok(["init", target, "--profile", "lite"], temp);
     const connected = await snapshot(target);
     ok(["init", target], temp);

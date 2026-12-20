@@ -65,7 +65,7 @@ export async function baseConfig(root: string, base: string) {
   } catch (error) {
     throw new CommandError(
       "E_CONFIG",
-      "Проверьте viaferrata.toml в базовом коммите: до первой задачи сохраните подключение и настройки проекта отдельным коммитом. Причина: " +
+      "Не удалось прочитать настройки в базовом коммите. Проверьте доступность исходного коммита и viaferrata.toml в нём. Для первой записи достаточно коммита с настройками проекта. Причина: " +
         errorMessage(error),
       "viaferrata.toml",
     );

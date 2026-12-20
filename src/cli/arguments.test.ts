@@ -97,6 +97,11 @@ void test("parser rejects repeated, unknown, misplaced and invalid options and p
     [["validate", "--check"], "vf validate"],
     [["scope", "change-000042", "--record", "--record"], "vf scope"],
     [["complete", "change-000042", "--record"], "vf complete"],
+    [["complete", "--check-deltas"], "--check-deltas"],
+    [["complete", "change-000042", "--check-deltas", "--check-deltas"], "--check-deltas"],
+    [["complete", "change-000042", "--check-deltas=false"], "--check-deltas"],
+    [["complete", "change-000042", "--check-deltas", "--check"], "--check-deltas"],
+    [["validate", "--check-deltas"], "vf validate"],
     [["scope"], "vf scope change-NNNNNN"],
     [["complete", "bad"], "vf complete change-NNNNNN"],
   ] as [string[], string][]) {

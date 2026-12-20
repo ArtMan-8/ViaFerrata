@@ -14,7 +14,8 @@ import { checkScope } from "../commands/scope.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
 import { exitCode } from "../diagnostics.ts";
-import { cli, execute, project, write, snapshot, edit, run } from "./helpers.ts";
+import { requireDocumentIdentity } from "../documents/metadata.ts";
+import { cli, execute, project, write, snapshot, edit, run, runMocked } from "./helpers.ts";
 
 function document(id: string, body: string, fields = "status: approved\n") {
   return `---\nid: ${id}\n${fields}created: "2026-11-21"\nupdated: "2026-11-21"\n---\n# Экспорт\n\n${body}\n`;
@@ -260,7 +261,12 @@ for (const [category, type, allowed] of [
   void test(`archive final states and minimal shape: ${type}`, async (t) => {
     const root = await project(t, false);
     const file = `viaferrata/archive/${category}/old.md`;
-    for (const status of [...allowed, "draft", "approved"]) {
+    for (const status of [
+      ...allowed,
+      ...allowed.map((state) => `[${state}]`),
+      "draft",
+      "approved",
+    ]) {
       await write(
         root,
         file,
@@ -271,9 +277,11 @@ for (const [category, type, allowed] of [
         ),
       );
       const result = await check(root);
+      const valid = (allowed as readonly string[]).includes(status);
+      assert.equal(exitCode(result.diagnostics), valid ? 0 : 1, status);
       assert.equal(
-        result.diagnostics.some((d) => d.code === "E_ARCHIVE_STATE"),
-        !(allowed as readonly string[]).includes(status),
+        result.diagnostics.some((d) => d.code === "E_ARCHIVE_STATE" && d.file === file),
+        !valid,
       );
       assert(!result.diagnostics.some((d) => ["W_FORM", "E_DRAFT_PLACEHOLDER"].includes(d.code)));
     }
@@ -391,6 +399,42 @@ const receipt = local + "/completed-deltas.yaml";
 const requirements = "viaferrata/specs/export.md";
 const plan = work + "/plan.md";
 const spec = work + "/spec.md";
+
+for (const location of [work, archive]) {
+  void test(`only scalar execution marks a final Plan at ${location}`, async (t) => {
+    const root = await project(t, false);
+    await write(root, "viaferrata/specs/export.md", document("srs-000001", srs));
+    for (const state of ["completed", "cancelled"]) {
+      for (const execution of [state, `[${state}]`]) {
+        await bundle(
+          root,
+          location,
+          execution,
+          "## Requirements\n\n### R-1: CSV\n[srs-000001/R-1]",
+        );
+        const { diagnostics } = await check(root);
+        const valid = execution === state;
+        assert.equal(exitCode(diagnostics), valid ? 0 : 1, execution);
+        const codes = diagnostics
+          .filter((d) => d.code !== "W_FORM" || d.message.includes("execution"))
+          .map((d) => d.code);
+        assert.deepEqual(
+          codes,
+          valid
+            ? ["W_HISTORICAL_REVISION"]
+            : location === archive
+              ? ["E_ARCHIVE_STATE", "W_HISTORICAL_REVISION"]
+              : ["W_FORM", "E_REFERENCE_TARGET"],
+        );
+        assert.ok(
+          diagnostics.some(
+            (d) => d.file === location + "/spec.md" && d.message.includes("srs-000001/R-1"),
+          ),
+        );
+      }
+    }
+  });
+}
 
 function csv(text: string) {
   return document(
@@ -767,6 +811,36 @@ void test("verified deltas do not bypass the report, scope or ordinary links", a
   }
 });
 
+async function checkDeltas(t: TestContext, root: string, status: number) {
+  const before = await snapshot(root);
+  const result = await runMocked(t, ["complete", change, "--check-deltas"], root);
+  assert.deepEqual(await snapshot(root), before);
+  assert.equal(result.status, status, result.stderr);
+  return status === 0 ? result.stdout : result.stderr;
+}
+
+void test("check-deltas requires a completed working change and readable delta declarations", async (t) => {
+  const root = await project(t, false);
+  const setup = (execution: string, body: string) => bundle(root, work, execution, body);
+  await setup("completed", delta("add"));
+  assert.match(await checkDeltas(t, root, 0), /Нет дельт modify или remove/);
+  await setup("completed", delta("remove").replace("before:", "after:"));
+  assert.match(await checkDeltas(t, root, 2), /E_FIELD.*дельт/);
+  await setup("completed", delta("remove") + "\n\n```yaml\noperation: remove\n```");
+  assert.match(await checkDeltas(t, root, 2), /E_FIELD.*дельт/);
+  await setup("completed", delta("remove"));
+  assert.match(
+    await checkDeltas(t, root, 2),
+    /completed-deltas.yaml.*E_COMPLETION_BLOCKED[\s\S]*R-1.*remove.*srs-000001\/R-1/,
+  );
+  await edit(root, spec, (s) => s.replace("approved", "draft"));
+  assert.match(await checkDeltas(t, root, 2), /E_COMPLETION_BLOCKED.*approved/);
+  await setup("completed", delta("remove"));
+  await fs.mkdir(path.dirname(path.join(root, archive)), { recursive: true });
+  await fs.rename(path.join(root, work), path.join(root, archive));
+  assert.match(await checkDeltas(t, root, 2), /E_COMPLETION_BLOCKED.*архив/);
+});
+
 void test("two deltas keep independent digests across rework and line endings", async (t) => {
   const { root, config } = await consumer(t, "remove");
   const second = delta(
@@ -785,16 +859,26 @@ void test("two deltas keep independent digests across rework and line endings", 
     assert(Array.isArray(list) && list.every((v: unknown): v is string => typeof v === "string"));
     return list;
   };
+  assert.match(await checkDeltas(t, root, 2), /E_COMPLETION_BLOCKED.*completed/);
   await complete();
   const initial = await sums();
   assert.equal(initial.length, 2);
+  await edit(root, spec, (s) => s.replaceAll("\n", "\r\n"));
+  const report = await checkDeltas(t, root, 0);
+  assert.match(report, /R-1 remove srs-000001\/R-1 — найдено/);
+  assert.match(report, /R-2 modify srs-000001\/R-2 — найдено/);
+  assert.match(report, /происхождение.*перенос/i);
+  await edit(root, spec, (s) => s.replace("CSV с запятой.", "Изменённый текст."));
+  const changed = await checkDeltas(t, root, 2);
+  assert.match(changed, /R-1 remove srs-000001\/R-1 — не найдено/);
+  assert.match(changed, /R-2 modify srs-000001\/R-2 — найдено/);
+  await edit(root, spec, (s) => s.replace("Изменённый текст.", "CSV с запятой."));
   await edit(root, plan, (s) => s.replace("completed", "in_progress"));
   await write(
     root,
     requirements,
     csv("").replace("Экспорт должен поддерживать JSON.", "Новый JSON."),
   );
-  await edit(root, spec, (s) => s.replaceAll("\n", "\r\n"));
   assert.deepEqual((await check(root)).diagnostics, []);
   await edit(root, spec, (s) => s.replace("Новый JSON.", "Другой JSON."));
   const result = await check(root);
@@ -805,7 +889,63 @@ void test("two deltas keep independent digests across rework and line endings", 
   assert.match(result.diagnostics[0].message, /R-2/);
   await complete();
   assert.deepEqual(await sums(), [initial[0]]);
+  const partial = await checkDeltas(t, root, 2);
+  assert.match(partial, /R-1 remove srs-000001\/R-1 — найдено/);
+  assert.match(partial, /R-2.*modify.*srs-000001\/R-2.*не найдено/);
+  assert.match(await complete(), /уже completed/);
 });
+
+for (const eol of ["\n", "\r\n"]) {
+  for (const style of ["'in_progress'", "|-", ">-"]) {
+    void test(`complete preserves Plan bytes for ${style} and ${JSON.stringify(eol)}`, async (t) => {
+      const { root, config } = await consumer(t, "modify");
+      const absolute = path.join(root, plan);
+      const original = (await fs.readFile(absolute, "utf8"))
+        .replaceAll("\r\n", eol)
+        .replace(
+          "in_progress # keep",
+          style + " # preserve" + (style === "'in_progress'" ? "" : eol + "  in_progress"),
+        );
+      await fs.writeFile(absolute, original);
+      const complete = () => completeChange(config, change, () => {});
+      await complete();
+      const raw = await fs.readFile(absolute, "utf8");
+      const metadata = requireDocumentIdentity({ file: plan, raw }, change + "/plan");
+      assert.equal(metadata.fields.execution, "completed");
+      assert.equal(raw, original.replace(/'in_progress'|in_progress/, "completed"));
+      const before = await snapshot(path.dirname(absolute));
+      assert.match(await complete(), /уже completed/);
+      assert.deepEqual(await snapshot(path.dirname(absolute)), before);
+    });
+  }
+}
+
+for (const [field, value, code] of [
+  ["id", "[", "E_YAML"],
+  ["id", "change-000002/plan", "E_LOCATION"],
+  ["execution", "blocked", "E_FIELD"],
+]) {
+  void test(`complete rejects a corrupt prepared Plan: ${field} = ${value}`, async (t) => {
+    const { root } = await consumer(t, "remove");
+    const before = await snapshot(path.join(root, work));
+    const open = fs.open;
+    t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      if (String(args[0]).includes(".complete-")) {
+        const writeFile = handle.writeFile.bind(handle);
+        t.mock.method(handle, "writeFile", (text: string) =>
+          writeFile(text.replace(new RegExp(field + ": [^\\r\\n]+"), field + ": " + value)),
+        );
+      }
+      return handle;
+    });
+    const result = await runMocked(t, ["complete", change], root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(code), result.stderr);
+    assert.deepEqual(await snapshot(path.join(root, work)), before);
+    await assert.rejects(fs.stat(path.join(root, receipt)), { code: "ENOENT" });
+  });
+}
 
 void test("complete preserves invalid local records before the Plan transition", async (t) => {
   const { root, config } = await consumer(t, "remove");
@@ -823,6 +963,9 @@ void test("complete preserves invalid local records before the Plan transition",
     await assert.rejects(complete, { code });
     assert.equal(await fs.readFile(file, "utf8"), content);
     assert.equal(await fs.readFile(path.join(root, plan), "utf8"), previous);
+    await edit(root, plan, (s) => s.replace("in_progress", "completed"));
+    assert.match(await checkDeltas(t, root, 2), new RegExp(code));
+    await write(root, plan, previous);
   }
   await fs.rename(file, file + ".original");
   await fs.symlink(file + ".original", file);
@@ -872,20 +1015,26 @@ for (const failure of ["plan", "publish", "replace", "race", "cleanup"]) {
     } else {
       t.mock.method(fs, failure === "cleanup" ? "unlink" : "link", fail);
     }
+    const result = await runMocked(t, ["complete", change], root);
+    assert.equal(result.status, 2, result.stderr);
     if (failure === "plan") {
-      await assert.rejects(complete, { code: "E_CONFLICT" });
+      assert.match(result.stderr, /E_CONFLICT.*Сверьте редакции.*применимость результатов/);
       assert.equal(await fs.readFile(planFile, "utf8"), original + "edit");
       await assert.rejects(fs.stat(file), { code: "ENOENT" });
       return;
     }
-    await assert.rejects(complete, {
-      code: failure === "race" ? "E_CONFLICT" : "E_IO",
-      file,
-      message:
-        failure === "cleanup"
-          ? /Plan уже завершён.*уже сохранена/
-          : /Plan уже завершён.*не опубликована/,
-    });
+    assert.ok(result.stderr.includes(receipt), result.stderr);
+    assert.match(
+      result.stderr,
+      failure === "race" ? /E_CONFLICT.*изменился/ : /E_IO.*test failure/,
+    );
+    assert.match(
+      result.stderr,
+      failure === "cleanup"
+        ? /Plan уже завершён.*уже сохранена/
+        : /Plan уже завершён.*не опубликована/,
+    );
+    assert.match(result.stderr, /Сверьте Plan и completed-deltas.yaml/);
     assert.equal(await fs.readFile(planFile, "utf8"), original.replace("in_progress", "completed"));
     assert.match(await complete(), /уже completed/);
     if (failure === "cleanup") {
@@ -928,4 +1077,43 @@ void test("interruption after Plan rename cannot publish evidence or repair it o
   const retry = run(args, root);
   assert.equal(retry.status, 0, retry.text);
   await assert.rejects(fs.stat(path.join(root, receipt)), { code: "ENOENT" });
+});
+
+void test("complete compares the base inspected for transfers with the approval used for admission", async (t) => {
+  const { root, complete } = await reopen(t);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const base = git("rev-parse", "HEAD");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "same policy",
+  );
+  const head = git("rev-parse", "HEAD");
+  const file = path.join(root, local, "approval.yaml");
+  const original = await fs.readFile(file, "utf8");
+  const planBefore = await fs.readFile(path.join(root, plan));
+  const receiptBefore = await fs.readFile(path.join(root, receipt));
+  const read = fs.readFile;
+  let reads = 0;
+  t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+    const bytes = await read(...args);
+    if (args[0] === file && ++reads === 1) {
+      await fs.writeFile(file, original.replace(base, head));
+    }
+    return bytes;
+  });
+  const result = await runMocked(t, ["complete", change], root);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /completed-deltas.yaml.*E_CONFLICT.*База изменилась/);
+  assert.equal(reads, 2);
+  assert.deepEqual(await fs.readFile(path.join(root, plan)), planBefore);
+  assert.deepEqual(await fs.readFile(path.join(root, receipt)), receiptBefore);
+  await fs.writeFile(file, original);
+  assert.match(await complete(), /completed/);
 });

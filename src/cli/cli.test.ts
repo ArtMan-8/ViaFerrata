@@ -9,11 +9,14 @@ import {
   project,
   temporary,
   run,
+  runMocked,
+  validationCommands,
   write,
   edit,
   snapshot,
   packageVersion,
 } from "../tests/helpers.ts";
+import { argumentsFor } from "./arguments.ts";
 
 void test("help/version and usage work without a project", async (t) => {
   const root = await temporary(t);
@@ -208,25 +211,31 @@ void test("invalid new syntax preserves the project and shows the new command sy
   }
 });
 
-void test("commands preserve the same source diagnostic for a malformed Spec", async (t) => {
-  const root = await project(t);
-  const change = "change-000042";
-  const file = `viaferrata/changes/${change}/spec.md`;
-  await write(root, file, "---\nid: [\n---\n# Spec\n");
-  const validation = run(["validate"], root);
-  assert.equal(validation.status, 1);
-  const header = validation.stderr
-    .split("\n")
-    .find((line) => line.includes("E_YAML: [valid-yaml]"));
-  assert.ok(header, validation.stderr);
-  assert(header.startsWith(`${file}:2:6 E_YAML:`), header);
-  const scope = run(["scope", change, "--check"], root);
-  assert.equal(scope.status, 2);
-  assert(scope.stderr.split("\n").includes(header), scope.stderr);
-  const complete = run(["complete", change], root);
-  assert.equal(complete.status, 2);
-  assert.match(complete.stderr, /E_STRUCTURE.*spec.md/);
-});
+for (const type of ["intent", "spec", "plan"]) {
+  void test(`commands preserve the same source diagnostic for malformed ${type}`, async (t) => {
+    const root = await project(t);
+    const change = "change-000042";
+    const file = `viaferrata/changes/${change}/${type}.md`;
+    await write(root, file, "---\nid: [\n---\n# Spec\n");
+    const before = await snapshot(root);
+    const validation = await runMocked(t, ["validate"], root);
+    assert.equal(validation.status, 1);
+    const header = validation.stderr
+      .split("\n")
+      .find((line) => line.includes("E_YAML: [valid-yaml]"));
+    assert.ok(header, validation.stderr);
+    assert(header.startsWith(`${file}:2:6 E_YAML:`), header);
+    if (type === "spec") {
+      const scope = await runMocked(t, ["scope", change, "--check"], root);
+      assert.equal(scope.status, 2);
+      assert(scope.stderr.split("\n").includes(header), scope.stderr);
+    }
+    const complete = await runMocked(t, ["complete", change], root);
+    assert.equal(complete.status, 2);
+    assert(complete.stderr.split("\n").includes(header), complete.stderr);
+    assert.deepEqual(await snapshot(root), before);
+  });
+}
 
 void test("commands report the same missing change without changing files", async (t) => {
   const root = await project(t);
@@ -240,4 +249,44 @@ void test("commands report the same missing change without changing files", asyn
     assert.match(result.stderr, /E_DOCUMENT_NOT_FOUND/);
   }
   assert.deepEqual(await snapshot(root), before);
+});
+
+void test("standalone draft hints lead to the installed naming rule", async (t) => {
+  const root = await project(t, false);
+  const help = await runMocked(t, ["--help"], root);
+  const guide = /^Руководство форм: (.+)$/m.exec(help.stdout)?.[1];
+  assert.ok(guide);
+  for (const [type, dir] of [
+    ["srs", "specs"],
+    ["adr", "adr"],
+    ["research", "research"],
+  ]) {
+    const created = await runMocked(t, ["new", type, "Документ"], root);
+    assert.equal(created.status, 0, created.stderr);
+    const id = type + "-000001";
+    assert.ok(created.stdout.includes("Создан " + id));
+    assert.ok(created.stdout.includes(path.join("viaferrata", dir, id + ".md")));
+    assert.match(created.stdout, /до создания файловых ссылок.*«Назначение разделов».*--help/i);
+  }
+  const section = (await fs.readFile(guide, "utf8"))
+    .split("## Назначение разделов\n")[1]
+    ?.split("\n##")[0];
+  assert.match(section, /переименовани/i);
+});
+
+void test("both validate reports give parseable commands for a deep change", async (t) => {
+  for (const root of [await project(t), await temporary(t)]) {
+    const { stdout } = await runMocked(t, ["validate"], root);
+    const [scope, complete] = validationCommands(stdout);
+    assert.deepEqual(argumentsFor(scope), {
+      command: "scope",
+      change: "change-000042",
+      mode: "check",
+    });
+    assert.deepEqual(argumentsFor(complete), {
+      command: "complete",
+      change: "change-000042",
+      checkDeltas: false,
+    });
+  }
 });

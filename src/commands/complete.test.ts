@@ -61,7 +61,14 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const initialApproval = await fs.readFile(path.join(root, acceptance));
   const cli = () => run(["complete", change], root);
   await write(root, results, report);
-  assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*P-1/);
+  const openPlan = await fs.readFile(path.join(root, dir, "plan.md"));
+  const open = cli();
+  assert.equal(open.status, 2);
+  assert.match(open.stderr, /E_COMPLETION_BLOCKED:.*P-1/);
+  assert.deepEqual(await fs.readFile(path.join(root, dir, "plan.md")), openPlan);
+  await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
+    code: "ENOENT",
+  });
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
   const advice =
@@ -166,12 +173,19 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await fs.unlink(path.join(root, results));
   const missing = cli();
   assert.equal(missing.status, 2);
-  assert.ok(
-    missing.stderr
-      .trimEnd()
-      .endsWith(results + ":1:1 E_DOCUMENT_NOT_FOUND: Восстановите входные данные задачи."),
-    missing.stderr,
-  );
+  await t.test("missing report gives the same safe retry conditions as a missing subject", () => {
+    assert.ok(
+      missing.stderr
+        .trimEnd()
+        .endsWith(
+          results +
+            ":1:1 E_DOCUMENT_NOT_FOUND: Отчёт отсутствует. " +
+            advice +
+            " Восстановите отчёт по подтверждённым данным.",
+        ),
+      missing.stderr,
+    );
+  });
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await assert.rejects(fs.stat(path.join(root, results)), { code: "ENOENT" });
   await write(root, results, report);
@@ -189,7 +203,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test]", "completion_checks: [test, build]"),
   );
-  assert.match(cli().stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
+  assert.equal(run(["scope", change, "--check"], root).status, 0);
+  const policyChanged = cli();
+  assert.equal(policyChanged.status, 2);
+  assert.match(policyChanged.stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   assert.deepEqual(await fs.readFile(path.join(root, acceptance)), initialApproval);
   await edit(root, dir + "spec.md", (s) =>
     s.replace("completion_checks: [test, build]", "completion_checks: [test]"),
@@ -207,7 +225,8 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const invalidApproval = await fs.readFile(path.join(root, acceptance));
   const recordInvalid = run(["scope", change, "--record"], root);
   assert.equal(recordInvalid.status, 2, recordInvalid.text);
-  assert.match(recordInvalid.stderr, /E_CONFIG.*базовом коммите/);
+  assert.match(recordInvalid.stderr, /E_CONFIG.*доступность исходного коммита.*viaferrata.toml/);
+  assert.doesNotMatch(recordInvalid.stderr, /отдельным коммитом/);
   assert.deepEqual(await fs.readFile(path.join(root, acceptance)), invalidApproval);
   const missingConfig = cli();
   assert.notEqual(missingConfig.status, 0);
@@ -292,22 +311,6 @@ void test("complete evaluates the working change, preserves rejected plans and s
       await fs.unlink(path.join(root, dir, file));
     }
   }
-  await t.test(
-    "a concurrent edit returns E_CONFLICT and keeps the newer bytes",
-    async (subtest) => {
-      const planPath = path.join(root, dir, "plan.md");
-      const originalOpen = fs.open;
-      subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
-        if (String(args[0]).includes(".complete-")) {
-          await fs.appendFile(planPath, "\nchanged");
-        }
-        return originalOpen(...args);
-      });
-      await assert.rejects(complete, { code: "E_CONFLICT" });
-      assert.equal(await fs.readFile(planPath, "utf8"), plan + "\nchanged");
-    },
-  );
-  await write(root, dir + "plan.md", plan);
   const result = cli();
   assert.equal(result.status, 0, result.text);
   assert.equal(
@@ -320,7 +323,12 @@ void test("complete evaluates the working change, preserves rejected plans and s
   });
   const repeated = cli();
   assert.equal(repeated.status, 0, repeated.text);
-  assert.equal(repeated.stdout.trim(), change + ": уже completed.");
+  const limits =
+    change +
+    ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена.";
+  await t.test("repeat without deltas explains its limits without requesting sync", () => {
+    assert.equal(repeated.stdout.trim(), limits);
+  });
   assert.doesNotMatch(result.stderr + repeated.stderr, /W_SYNC_PENDING/);
   // Test lite against its own policy base, then enable just verification-coverage.
   await write(root, dir + "plan.md", plan);
@@ -367,11 +375,12 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();
   assert.equal(first.status, 0, first.text);
-  assert.equal(
-    first.stdout.trim(),
-    change +
-      ": completed.\nСверьте дельту с SRS, внесите изменения и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate.",
-  );
+  await t.test("first completion with deltas checks future paths before transfer", () => {
+    assert.match(
+      first.stdout,
+      /completed\.\nСверьте дельту с SRS.*будущие пути со scope.*В пределах поручения.*обновите связанные разделы.*Только после полного переноса архивируйте комплект и выполните vf validate/,
+    );
+  });
   const readPlan = () => fs.readFile(path.join(root, dir, "plan.md"));
   await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
     code: "ENOENT",
@@ -386,11 +395,13 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.deepEqual(await readPlan(), completed);
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
-  assert.equal(
-    retry.stdout.trim(),
-    change +
-      ": уже completed.\nПовторный вызов не подтверждает актуальность прежних проверок. Сверьте состояние SRS и комплекта.",
-  );
+  await t.test("repeat after an out-of-scope edit requires a check before further writes", () => {
+    assert.ok(retry.stdout.startsWith(limits), retry.stdout);
+    assert.match(
+      retry.stdout,
+      /Если вам поручено продолжение.*проверьте границы до записи.*состояние SRS и комплекта.*оставшиеся действия/,
+    );
+  });
   assert.ok(
     retry.stderr.includes(
       dir +

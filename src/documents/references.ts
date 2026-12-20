@@ -23,7 +23,7 @@ export function validateReferences(
     const execution = doc.metadata.identity.change
       ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.execution
       : undefined;
-    const historical = doc.archived || ["completed", "cancelled"].includes(String(execution));
+    const historical = doc.archived || execution === "completed" || execution === "cancelled";
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
       const target = addressIdentity(ref.value);
       if (!target) {

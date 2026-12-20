@@ -101,6 +101,43 @@ async function readRecord(root: string, change: string): Promise<RecordState | C
   }
 }
 
+export async function checkDeltaRecords(
+  root: string,
+  change: string,
+  deltas: readonly RequirementDelta[],
+) {
+  const applicable = deltas.filter((delta) => delta.operation !== "add");
+  if (!applicable.length) {
+    return change + ": Нет дельт modify или remove. Подтверждения не требуются.";
+  }
+
+  const record = await readRecord(root, change);
+  if (record instanceof CommandError) {
+    throw record;
+  }
+
+  const lines = [change + ": подтверждения дельт"];
+  let missing = false;
+  for (const delta of applicable) {
+    const found = record.digests.has(digest(delta));
+    missing ||= !found;
+    lines.push(
+      `${delta.local} ${delta.operation} ${delta.target} — ${found ? "найдено" : "не найдено"}`,
+    );
+  }
+
+  lines.push("Проверьте происхождение записи и фактический перенос в SRS отдельно.");
+  if (missing) {
+    const reason = record.before
+      ? "Не все подтверждения найдены."
+      : "Файл подтверждений отсутствует.";
+    lines.push("После снятия требования без его подтверждения не открывайте Plan для доработки.");
+    throw new CommandError("E_COMPLETION_BLOCKED", [reason, ...lines].join("\n"), record.file);
+  }
+
+  return lines.join("\n");
+}
+
 // Keep the exact input used for validation until publication. A broken local
 // record cannot grant an exception, and complete must not overwrite it.
 export async function inspectTransfers(root: string, index: DocumentIndex<ParsedDocument>) {

@@ -12,16 +12,17 @@ import {
   isFileError,
   type Diagnostic,
 } from "../diagnostics.ts";
-import { addressIdentity, executions, statuses } from "../documents/schema.ts";
+import { requireDocumentIdentity } from "../documents/metadata.ts";
+import { addressIdentity, executions, requiredChangeTypes, statuses } from "../documents/schema.ts";
 import type { ParsedDocument } from "../documents/types.ts";
 import { checkPath, writeAndClose } from "../filesystem.ts";
 import { coverageRules } from "../rules/coverage.ts";
-import { readChangeInput, type ChangeInput } from "./change-input.ts";
-import { prepareTransfers, publishTransfers } from "./completed-deltas.ts";
+import { deltaRules } from "../rules/delta.ts";
+import { readChangeInput, retryAdvice, type ChangeInput } from "./change-input.ts";
+import { checkDeltaRecords, prepareTransfers, publishTransfers } from "./completed-deltas.ts";
 import { completionChecks, completionDigest } from "./completion-checks.ts";
-import { readScopeCheck } from "./scope-approval.ts";
 import { baseConfig } from "./scope.git.ts";
-import { checkScope } from "./scope.ts";
+import { checkAcceptedScope } from "./scope.ts";
 import { validateProject, type ValidationResult } from "./validate.ts";
 
 function mapping(value: unknown): value is Record<string, unknown> {
@@ -66,10 +67,9 @@ function relevantFiles(project: ValidationResult, change: string) {
   return files;
 }
 
-async function checkPolicy(config: Config, input: ChangeInput, checks: string[]) {
-  const events = input.data;
+async function checkPolicy(config: Config, input: ChangeInput, checks: string[], base: string) {
   const digest = completionDigest(checks);
-  const recordedDigest = events.completion_digest;
+  const recordedDigest = input.data.completion_digest;
   if (!string(recordedDigest) || !/^[a-f0-9]{64}$/.test(recordedDigest)) {
     throw new CommandError("E_FIELD", "Требуется SHA-256 в completion_digest.", input.file);
   }
@@ -83,8 +83,7 @@ async function checkPolicy(config: Config, input: ChangeInput, checks: string[])
     );
   }
 
-  const scope = readScopeCheck(events.scope_check, input.file);
-  const original = await baseConfig(config.root, scope.base);
+  const original = await baseConfig(config.root, base);
   if (original.profile === "strict" && config.profile !== "strict") {
     throw new CommandError(
       "E_COMPLETION_BLOCKED",
@@ -112,9 +111,6 @@ function excerpt(value: string) {
   const text = value.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
   return text.length > 200 ? text.slice(0, 200) + "…" : text;
 }
-
-const retryAdvice =
-  "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
 
 function checkFailure(matches: Record<string, unknown>[]) {
   if (!matches.length) {
@@ -208,6 +204,8 @@ function verifyReport(
   }
 }
 
+const conflictAdvice = "Сверьте редакции Plan и применимость результатов до следующей попытки.";
+
 async function writeCompleted(plan: ParsedDocument) {
   const start = plan.raw.indexOf("\n") + 1;
   const header = plan.raw
@@ -218,8 +216,13 @@ async function writeCompleted(plan: ParsedDocument) {
     throw new CommandError("E_FIELD", "Проверьте поле execution.", plan.file);
   }
 
-  const next =
-    plan.raw.slice(0, start + node.range[0]) + "completed" + plan.raw.slice(start + node.range[1]);
+  // A block scalar's range includes its header comment and trailing newline.
+  const [from, to] = node.range;
+  const replacement =
+    node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED"
+      ? header.slice(from, to).replace(/(\n[ \t]*)in_progress/, "$1completed")
+      : "completed";
+  const next = plan.raw.slice(0, start + from) + replacement + plan.raw.slice(start + to);
   const temp = path.join(path.dirname(plan.absolute), ".complete-" + randomUUID());
   let ownsTemp = false;
   try {
@@ -227,11 +230,23 @@ async function writeCompleted(plan: ParsedDocument) {
     const handle = await fs.open(temp, "wx", (await fs.stat(plan.absolute)).mode);
     ownsTemp = true;
     await writeAndClose(handle, () => handle.writeFile(next));
+    const prepared = requireDocumentIdentity(
+      { file: plan.file, raw: await fs.readFile(temp, "utf8") },
+      plan.metadata!.identity.id,
+    );
+    if (prepared.fields.execution !== "completed") {
+      throw new CommandError(
+        "E_FIELD",
+        "В подготовленном Plan ожидалось execution: completed.",
+        plan.file,
+      );
+    }
+
     const current = await fs.readFile(plan.absolute);
     if (!current.equals(Buffer.from(plan.raw))) {
       throw new CommandError(
         "E_CONFLICT",
-        "Plan изменился во время проверки. Повторите завершение.",
+        "Plan изменился во время проверки. " + conflictAdvice,
         plan.file,
       );
     }
@@ -247,7 +262,7 @@ async function writeCompleted(plan: ParsedDocument) {
       failed = new CommandError(
         missingPlan ? "E_CONFLICT" : "E_IO",
         missingPlan
-          ? "Plan исчез во время проверки. Проверьте изменения."
+          ? "Plan исчез во время проверки. " + conflictAdvice
           : `Не удалось обновить Plan: ${errorMessage(error)}.`,
         plan.file,
         { cause: error },
@@ -279,10 +294,21 @@ export async function completeChange(
   config: Config,
   change: string,
   warn: (item: Diagnostic) => void,
+  checkDeltas = false,
 ) {
   const project = await validateProject(config);
   const bundle = project.index.bundles.get(change);
   const dir = path.relative(config.root, path.join(config.directories.changes, change));
+  // An unreadable header also makes the index report a missing bundle member.
+  const yamlError = project.diagnostics.find(
+    (item) =>
+      item.code === "E_YAML" &&
+      requiredChangeTypes.some((type) => item.file === path.join(dir, type + ".md")),
+  );
+  if (yamlError) {
+    throw CommandError.fromDiagnostic(yamlError);
+  }
+
   const files = relevantFiles(project, change);
   const archiveDir = path.relative(
     config.root,
@@ -290,7 +316,9 @@ export async function completeChange(
   );
   for (const item of project.diagnostics) {
     if (item.severity === "warning") {
-      warn(item);
+      if (!checkDeltas || item.code !== "W_SYNC_PENDING") {
+        warn(item);
+      }
     } else if (
       files.has(item.file) ||
       item.file === dir ||
@@ -304,6 +332,7 @@ export async function completeChange(
       throw CommandError.fromDiagnostic(item);
     }
   }
+
   const plan = bundle?.get("plan"),
     intent = bundle?.get("intent"),
     spec = bundle?.get("spec");
@@ -324,21 +353,26 @@ export async function completeChange(
   }
 
   const hasDelta = Boolean(spec.body?.deltas?.length);
-  if (plan.metadata?.fields.execution === "completed") {
-    const result = change + ": уже completed.";
+  if (!checkDeltas && plan.metadata?.fields.execution === "completed") {
+    const result =
+      change +
+      ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена.";
     return hasDelta
       ? result +
-          "\nПовторный вызов не подтверждает актуальность прежних проверок. Сверьте состояние SRS и комплекта."
+          "\nЕсли вам поручено продолжение, проверьте границы до записи. При успехе сверьте состояние SRS и комплекта и выполните оставшиеся действия."
       : result;
   }
 
   const execution = plan.metadata?.fields.execution;
-  if (execution !== "in_progress") {
+  const expected = checkDeltas ? "completed" : "in_progress";
+  if (execution !== expected) {
     throw new CommandError(
       typeof execution === "string" && executions.includes(execution)
         ? "E_COMPLETION_BLOCKED"
         : "E_FIELD",
-      "Для завершения требуется in_progress.",
+      checkDeltas
+        ? "Для проверки подтверждений требуется completed."
+        : "Для завершения требуется in_progress.",
       plan.file,
     );
   }
@@ -356,6 +390,22 @@ export async function completeChange(
     }
   }
 
+  if (checkDeltas) {
+    if (
+      project.diagnostics.some(
+        (d) => d.file === spec.file && d.ruleId === deltaRules.requirementDelta.id,
+      )
+    ) {
+      throw new CommandError(
+        "E_FIELD",
+        "Не все дельты распознаны. Сверьте блоки YAML в Requirements.",
+        spec.file,
+      );
+    }
+
+    return checkDeltaRecords(config.root, change, spec.body?.deltas ?? []);
+  }
+
   if (!plan.body?.locals.size || ![...plan.body.locals].some((id) => id.startsWith("P-"))) {
     throw new CommandError("E_COMPLETION_BLOCKED", "В Plan отсутствуют шаги.", plan.file);
   }
@@ -369,9 +419,9 @@ export async function completeChange(
   }
 
   const accepted = await readChangeInput(config.root, change, "approval");
-  await checkScope(config, change, "check", accepted);
+  const { base } = await checkAcceptedScope(config, change, accepted);
   const checks = completionChecks(spec.raw.slice(spec.metadata!.bodyOffset), spec.file);
-  await checkPolicy(config, accepted, checks);
+  await checkPolicy(config, accepted, checks, base);
   verifyReport(
     await readChangeInput(config.root, change, "checks"),
     checks,
@@ -379,7 +429,6 @@ export async function completeChange(
     config.enabledRules.has("verification-coverage"),
   );
 
-  const { base } = readScopeCheck(accepted.data.scope_check, accepted.file);
   const edit = await prepareTransfers(change, base, project.index, project.transfers);
   await writeCompleted(plan);
   if (edit) {
@@ -389,6 +438,6 @@ export async function completeChange(
   const result = change + ": completed.";
   return hasDelta
     ? result +
-        "\nСверьте дельту с SRS, внесите изменения и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate."
+        "\nСверьте дельту с SRS и будущие пути со scope. В пределах поручения примените дельту и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate."
     : result;
 }

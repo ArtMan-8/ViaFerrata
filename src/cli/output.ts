@@ -27,12 +27,13 @@ init использует path либо cwd; первое подключение
 init подключает существующий каталог; для новой конфигурации обязателен --profile.
 new создаёт комплект change или один документ выбранного типа по форме пакета.
 validate проверяет метаданные, ID, обязательные разделы, placeholders и существование ссылок, без изменения файлов.
-complete проверяет условия завершения deep-задачи и обновляет execution рабочего Plan.
+complete без опций проверяет условия завершения deep-задачи и обновляет execution рабочего Plan.
+--check-deltas сверяет подтверждения modify и remove для завершённого рабочего комплекта без записи.
 Инструкции: ${instructionFiles.workflow}
 Руководство форм: ${instructionFiles.templates}
 `;
 export const limitations =
-  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope --check, условия завершения задачи — vf complete.";
+  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope change-NNNNNN --check. Для выбранной deep-задачи vf complete change-NNNNNN проверяет условия допуска и при успехе переводит Plan в completed. Одного успеха vf validate для перехода недостаточно.";
 
 export function initReport(result: InitResult): string {
   const { config, files, instructions } = result;
@@ -53,7 +54,7 @@ export function createdReport(config: Config, id: string, destination: string): 
   const relative = path.relative(config.root, destination);
 
   if (!id.startsWith("change-")) {
-    return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}`;
+    return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}\nДо создания файловых ссылок выберите имя файла по разделу «Назначение разделов» руководства форм из vf --help.`;
   }
 
   return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.

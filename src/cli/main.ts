@@ -105,8 +105,11 @@ export async function main(
     const config = await loadConfig(root);
     if (args.command === "complete") {
       output.log(
-        await completeChange(config, args.change, (warning) =>
-          output.error(formatDiagnostic(warning)),
+        await completeChange(
+          config,
+          args.change,
+          (warning) => output.error(formatDiagnostic(warning)),
+          args.checkDeltas,
         ),
       );
 

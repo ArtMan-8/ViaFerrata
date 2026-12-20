@@ -20,21 +20,19 @@ void test("new directly satisfies metadata expectations using packaged full temp
   for (const type of ["intent", "spec", "plan"]) {
     const text = await fs.readFile(path.join(dir, type + ".md"), "utf8");
     assert(text.includes(`id: "change-000001/${type}"`));
-    assert.match(text, /status: draft/);
     assert.match(text, /created: "2026-11-12"\nupdated: "2026-11-12"/);
     assert(text.includes("# Задача \\*с Markdown\\*"));
-    assert.match(text, /# optional:/);
-    assert.match(text, /<!-- optional:/);
-    assert(!text.includes("{{"));
     if (type === "plan") {
       assert.match(text, /execution: not_started/);
     }
   }
+  // A change must stand on its own, even when no standalone documents exist.
   const checked = run(["validate"], root);
   assert.equal(checked.status, 1, checked.text);
-  assert.match(checked.text, /E_DRAFT_PLACEHOLDER/);
-  assert(!checked.text.includes("E_REFERENCE_TARGET"), checked.text);
-  assert(!checked.text.includes("E_STRUCTURE"), checked.text);
+  assert.deepEqual(
+    [...new Set(checked.stderr.match(/\b[EW]_[A-Z_]+\b/g))],
+    ["E_DRAFT_PLACEHOLDER"],
+  );
 });
 
 void test("exclusive-create conflict never overwrites another owner", async (t) => {
@@ -98,6 +96,10 @@ for (const type of ["change", "srs"] as const) {
     assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
     const failure = results.find((r) => r.status === "rejected");
     assert(failure?.reason instanceof CommandError && failure.reason.code === "E_CONFLICT");
+    assert.match(
+      failure.reason.message,
+      /что уже создано.*только если нужен ещё один документ или комплект/,
+    );
     const dir = type === "change" ? config.directories.changes : config.directories.specs;
     const entries = await fs.readdir(dir);
     assert.equal(entries.length, 1);

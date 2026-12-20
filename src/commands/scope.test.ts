@@ -7,9 +7,8 @@ import test, { type TestContext } from "node:test";
 
 import { parse } from "yaml";
 
-import { main } from "../cli/main.ts";
 import { loadConfig } from "../config.ts";
-import { temporary, write, run, snapshot } from "../tests/helpers.ts";
+import { temporary, write, run, runMocked, snapshot } from "../tests/helpers.ts";
 import { checkScope } from "./scope.ts";
 
 const id = "change-000042";
@@ -333,8 +332,15 @@ void test("record preserves malformed input, invalid bases and symlinks for diag
   const full = (base: string) => record(digest, base) + "\ncompletion_digest: " + digest;
   for (const [content, reason] of [
     ["scope_check: [", /E_YAML/],
-    [record(digest), /E_FIELD/],
-    [record("bad") + "\ncompletion_digest: " + digest, /E_FIELD/],
+    [record(digest), /E_FIELD.*completion_digest.*Сохраните файл.*исходной записью этой задачи/],
+    [
+      record(digest) + "\ncompletion_digest: bad",
+      /E_FIELD.*completion_digest.*Сохраните файл.*исходной записью этой задачи/,
+    ],
+    [
+      record("bad") + "\ncompletion_digest: " + digest,
+      /E_FIELD.*scope_check\.digest.*Сохраните файл.*исходной записью этой задачи/,
+    ],
     [full("HEAD"), /E_FIELD/],
     [full(git("rev-parse", "HEAD:outside")), /E_FIELD/],
     [full("1".repeat(40)), /E_IO/],
@@ -344,6 +350,7 @@ void test("record preserves malformed input, invalid bases and symlinks for diag
     const result = cli("--record");
     assert.equal(result.status, 2, result.text);
     assert.match(result.stderr, reason);
+    assert.doesNotMatch(result.stderr, /Восстановите SHA|вычислите/i);
     assert.equal(await fs.readFile(file, "utf8"), content);
   }
   await fs.rename(file, file + ".original");
@@ -490,20 +497,37 @@ void test("recover preserves concurrent changes to Spec and approval", async (t)
 
 void test("recover reports a published approval and checks paths even if cleanup fails", async (t) => {
   const { root, base } = await fixture(t, "lite", false);
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  t.mock.method(process, "cwd", () => root);
   t.mock.method(fs, "unlink", async () => {
     throw Object.assign(new Error("cleanup denied"), { code: "EACCES" });
   });
-  const status = await main(["scope", id, "--recover", base], {
-    log: (line: string) => stdout.push(line),
-    error: (line: string) => stderr.push(line),
-  });
+  const { status, stdout, stderr } = await runMocked(t, ["scope", id, "--recover", base], root);
   assert.equal(status, 2);
-  assert.match(stderr.join("\n"), /E_IO.*cleanup denied/);
-  assert.ok(stdout[0]?.includes(base));
-  assert.match(stdout[1], /Scope проверен/);
+  assert.match(stderr, /E_IO.*cleanup denied/);
+  assert.ok(stdout.split("\n")[0].includes(base));
+  assert.match(stdout.split("\n")[1], /Scope проверен/);
   const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
   assert.ok((await fs.readFile(file, "utf8")).includes(base));
 });
+
+for (const operation of ["link", "unlink"] as const) {
+  void test(`first record reports the outcome of a failed ${operation}`, async (t) => {
+    const { root, base } = await fixture(t, "lite", false);
+    const file = path.join(".viaferrata/changes", id, "approval.yaml");
+    t.mock.method(fs, operation, async () => {
+      throw Object.assign(new Error("access denied"), { code: "EACCES" });
+    });
+    const result = await runMocked(t, ["scope", id, "--record"], root);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /E_IO.*access denied/);
+    if (operation === "link") {
+      assert.doesNotMatch(result.stderr, /создан/);
+      await assert.rejects(fs.stat(path.join(root, file)), { code: "ENOENT" });
+    } else {
+      assert.ok(result.stderr.includes(file), result.stderr);
+      assert.ok(result.stderr.includes(base));
+      assert.match(result.stderr, /создан.*Сверьте файл.*устраните причину.*до проверки путей/);
+      assert.ok((await fs.readFile(path.join(root, file), "utf8")).includes(base));
+    }
+  });
+}

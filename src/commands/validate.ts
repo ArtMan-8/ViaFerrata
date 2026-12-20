@@ -45,7 +45,7 @@ function validateArchiveChanges(
       );
     }
 
-    if (archived && !["completed", "cancelled"].includes(String(execution))) {
+    if (archived && execution !== "completed" && execution !== "cancelled") {
       diagnostics.push(
         diagnostic(
           bundle.get("plan")?.file ?? archived.file,
@@ -169,7 +169,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
           ? ["completed", "cancelled", "superseded"]
           : ["cancelled", "superseded"];
 
-      if (!allowed.includes(String(metadata.fields.status))) {
+      if (typeof metadata.fields.status !== "string" || !allowed.includes(metadata.fields.status)) {
         diagnostics.push(
           diagnostic(
             source.file,
@@ -190,7 +190,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
   diagnostics.push(...deltas.diagnostics);
   diagnostics.push(
     ...indexed.diagnostics,
-    ...validateBundles(indexed.value, path.relative(config.root, config.directories.changes)),
+    ...validateBundles(indexed.value, discovered.value.changeDirectories),
     ...validateReferences(documents, indexed.value, transfers),
     ...relations.diagnostics,
     ...validateArchiveChanges(documents, indexed.value),

@@ -77,12 +77,17 @@ export async function recordApproval(
       const parsed = parseChangeInput(before.bytes, file);
       document = parsed.document;
       const scope = readScopeCheck(parsed.data.scope_check, file);
-      if (!sha256(scope.digest) || !sha256(parsed.data.completion_digest)) {
-        throw new CommandError(
-          "E_FIELD",
-          "Восстановите SHA-256 в scope_check.digest и completion_digest.",
-          file,
-        );
+      for (const [field, value] of [
+        ["scope_check.digest", scope.digest],
+        ["completion_digest", parsed.data.completion_digest],
+      ] as const) {
+        if (!sha256(value)) {
+          throw new CommandError(
+            "E_FIELD",
+            `Неверный формат SHA-256 в ${field}. Сохраните файл и сверьте его с исходной записью этой задачи.`,
+            file,
+          );
+        }
       }
 
       base = scope.base;
@@ -139,8 +144,17 @@ export async function recordApproval(
       });
     } catch (error) {
       // A failed unlink can leave both the published approval and its temporary link.
-      if (recover === undefined || !completed.length || !(error instanceof CommandError)) {
+      if (!completed.length || !(error instanceof CommandError)) {
         throw error;
+      }
+
+      if (recover === undefined) {
+        throw new CommandError(
+          error.code,
+          `Файл ${path.relative(root, file)} создан. База: ${base}. ${error.message} Сверьте файл и устраните причину сбоя до проверки путей.`,
+          error.file,
+          { cause: error },
+        );
       }
 
       cleanupError = error.diagnostic;

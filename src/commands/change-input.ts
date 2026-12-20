@@ -41,6 +41,9 @@ export function changeInputPath(
   return path.join(root, ".viaferrata", "changes", change, name + ".yaml");
 }
 
+export const retryAdvice =
+  "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
+
 export async function readChangeInput(
   root: string,
   change: string,
@@ -60,7 +63,7 @@ export async function readChangeInput(
       const message =
         name === "approval"
           ? `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте маски и проверки Spec с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`
-          : "Восстановите входные данные задачи.";
+          : "Отчёт отсутствует. " + retryAdvice + " Восстановите отчёт по подтверждённым данным.";
       throw new CommandError("E_DOCUMENT_NOT_FOUND", message, file);
     }
 

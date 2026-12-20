@@ -114,3 +114,30 @@ export async function snapshot(root: string) {
   await visit(root);
   return data;
 }
+
+// Run CLI error paths in-process so tests can inject filesystem failures.
+export async function runMocked(t: TestContext, args: string[], root: string) {
+  const { main } = await import("../cli/main.ts");
+  const cwd = t.mock.method(process, "cwd", () => root);
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  try {
+    const status = await main(args, {
+      log: (line: string) => stdout.push(line),
+      error: (line: string) => stderr.push(line),
+    });
+    return { status, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+  } finally {
+    cwd.mock.restore();
+  }
+}
+
+export function validationCommands(report: string) {
+  assert.match(report, /Изменённые пути Git проверяет vf scope change-NNNNNN --check\./);
+  assert.match(report, /vf complete change-NNNNNN .*условия допуска.*Plan.*completed/);
+  const commands = report.match(/vf (?:scope|complete) change-NNNNNN(?: --check)?/g);
+  assert.equal(commands?.length, 2);
+  return commands.map((command) =>
+    command.replace("change-NNNNNN", "change-000042").split(" ").slice(1),
+  );
+}

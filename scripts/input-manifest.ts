@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { errorMessage } from "../src/diagnostics.ts";
 
-const directories = ["bin", "src", "templates", "instructions", "scripts"];
+const directories = ["bin", "src", "templates", "instructions", "skills", "scripts"];
 const rootFiles = [
   "package.json",
   "package-lock.json",

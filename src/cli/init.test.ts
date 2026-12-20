@@ -7,7 +7,7 @@ import test from "node:test";
 import { parse } from "smol-toml";
 
 import { instructionFiles } from "../resources.ts";
-import { temporary, write, run, snapshot } from "../tests/helpers.ts";
+import { temporary, write, run, runMocked, snapshot } from "../tests/helpers.ts";
 
 const init = ["init", "--profile", "lite"];
 
@@ -364,3 +364,34 @@ for (const name of ["AGENTS.md", ".gitignore"]) {
     assert.deepEqual(await snapshot(root), before);
   });
 }
+
+void test("init profile advice preserves the target and documents root", async (t) => {
+  for (const profile of ["lite", "strict"]) {
+    const outer = await temporary(t);
+    const cwd = path.join(outer, "caller");
+    const target = path.join(outer, "target");
+    await fs.mkdir(cwd);
+    await fs.mkdir(target);
+    const args = ["init", "../target", "--documents-root", "docs/process"];
+    const before = await snapshot(outer);
+    const missing = await runMocked(t, args, cwd);
+    assert.equal(missing.status, 2);
+    assert.deepEqual(await snapshot(outer), before);
+    assert.match(missing.stderr, /E_CONFIG.*исходному вызову.*каталог проекта.*--documents-root/);
+    assert.match(missing.stderr, /vf init --profile lite.*по умолчанию.*базовые/);
+    assert.match(
+      missing.stderr,
+      /vf init --profile strict.*deep.*vf validate.*Spec.*Plan.*vf complete.*completed.*критериев.*успешными/,
+    );
+    const result = await runMocked(t, [...args, "--profile", profile], cwd);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      { ...parse(await fs.readFile(path.join(target, "viaferrata.toml"), "utf8")) },
+      {
+        profile,
+        documents_root: "docs/process",
+      },
+    );
+    assert.deepEqual(await fs.readdir(cwd), []);
+  }
+});
