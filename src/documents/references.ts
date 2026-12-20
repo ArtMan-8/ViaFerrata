@@ -3,11 +3,15 @@ import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
 import { requiredChangeTypes } from "./schema.ts";
 import { addressIdentity } from "./schema.ts";
-import type { ParsedDocument, DocumentIndex } from "./types.ts";
+import type { ParsedDocument, DocumentIndex, RequirementDelta } from "./types.ts";
 
 export function validateReferences(
   documents: readonly ParsedDocument[],
   index: DocumentIndex<ParsedDocument>,
+  transfers?: {
+    confirmed: ReadonlySet<RequirementDelta>;
+    reasons: ReadonlyMap<RequirementDelta, string>;
+  },
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const doc of documents) {
@@ -19,7 +23,7 @@ export function validateReferences(
     const execution = doc.metadata.identity.change
       ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.execution
       : undefined;
-    const historical = doc.archived || ["completed", "cancelled"].includes(String(execution));
+    const historical = doc.archived || execution === "completed" || execution === "cancelled";
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
       const target = addressIdentity(ref.value);
       if (!target) {
@@ -57,44 +61,37 @@ export function validateReferences(
               (item) => item.target === ref.value && item.offset === ref.offset,
             )
           : undefined;
-      if (!exists && delta?.operation === "add") {
+      if (!exists && delta && (delta.operation === "add" || transfers?.confirmed.has(delta))) {
         continue;
       }
-
-      const removed =
-        target.type === "srs" &&
-        target.local &&
-        [...index.documents.values()].some((candidate) => {
-          const plan = candidate.metadata?.identity.change
-            ? index.bundles.get(candidate.metadata.identity.change)?.get("plan")
-            : undefined;
-
-          return (
-            plan?.metadata?.fields.execution === "completed" &&
-            candidate.body?.deltas?.some(
-              (item) => item.operation === "remove" && item.target === ref.value && item.before,
-            )
-          );
-        });
 
       if (!exists && historical && target.type === "srs" && target.local) {
-        collector.add(
-          referenceRules.historicalRevision,
-          removed
-            ? `${ref.value}: идентичность и Before найдены в дельте remove; редакция на момент события не доказана, используйте Git.`
-            : `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
-          ref.offset,
-        );
+        const removed =
+          target.local.startsWith("R-") &&
+          [...index.documents.values()].some((candidate) => {
+            const plan = candidate.metadata?.identity.change
+              ? index.bundles.get(candidate.metadata.identity.change)?.get("plan")
+              : undefined;
+
+            return (
+              plan?.metadata?.fields.execution === "completed" &&
+              candidate.body?.deltas?.some(
+                (item) => item.operation === "remove" && item.target === ref.value && item.before,
+              )
+            );
+          });
+
+        if (!removed) {
+          collector.add(
+            referenceRules.historicalRevision,
+            target.local.startsWith("S-")
+              ? `Сценарий ${ref.value} отсутствует в текущей SRS. Для восстановления исторической редакции используйте Git.`
+              : `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
+            ref.offset,
+          );
+        }
 
         continue;
-      }
-
-      if (exists && historical && target.type === "srs" && target.local && !delta) {
-        collector.add(
-          referenceRules.historicalRevision,
-          `${ref.value}: текущий ID не подтверждает историческую редакцию; используйте дельту или Git.`,
-          ref.offset,
-        );
       }
 
       const archivedTarget =
@@ -110,7 +107,9 @@ export function validateReferences(
       if (!exists) {
         collector.add(
           referenceRules.referenceTarget,
-          `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
+          delta?.operation === "remove"
+            ? `Нет адресата ${ref.value} для Changes дельты remove. ${transfers?.reasons.get(delta) ?? "Для исключения нужен полный согласованный рабочий комплект в in_progress или blocked."} Сверьте дельту и локальную запись исходной задачи.`
+            : `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
           ref.offset,
         );
       }

@@ -13,9 +13,11 @@ import type { ParsedDocument, DocumentIndex } from "../documents/types.ts";
 import { archiveRules } from "../rules/archive.ts";
 import { coverageRules } from "../rules/coverage.ts";
 import { identityRules } from "../rules/identity.ts";
+import { inspectTransfers } from "./completed-deltas.ts";
 import { compareDeltas } from "./current.ts";
 
 export interface ValidationResult {
+  transfers: Awaited<ReturnType<typeof inspectTransfers>>;
   deltas: ReturnType<typeof compareDeltas>;
   documents: ParsedDocument[];
   index: DocumentIndex<ParsedDocument>;
@@ -43,7 +45,7 @@ function validateArchiveChanges(
       );
     }
 
-    if (archived && !["completed", "cancelled"].includes(String(execution))) {
+    if (archived && execution !== "completed" && execution !== "cancelled") {
       diagnostics.push(
         diagnostic(
           bundle.get("plan")?.file ?? archived.file,
@@ -59,7 +61,7 @@ function validateArchiveChanges(
         diagnostic(
           spec.file,
           archiveRules.pendingSynchronization,
-          `${change}: Plan завершён. Сверьте дельту с SRS и проверьте, какие изменения уже внесены. Завершите перенос, архивируйте комплект и выполните vf validate.`,
+          `${change}: Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.`,
         ),
       );
     }
@@ -167,7 +169,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
           ? ["completed", "cancelled", "superseded"]
           : ["cancelled", "superseded"];
 
-      if (!allowed.includes(String(metadata.fields.status))) {
+      if (typeof metadata.fields.status !== "string" || !allowed.includes(metadata.fields.status)) {
         diagnostics.push(
           diagnostic(
             source.file,
@@ -183,12 +185,13 @@ export async function validateProject(config: Config): Promise<ValidationResult>
 
   const indexed = buildDocumentIndex(documents, discovered.value.changeDirectories);
   const relations = indexRelations(documents);
-  const deltas = compareDeltas(indexed.value);
+  const transfers = await inspectTransfers(config.root, indexed.value);
+  const deltas = compareDeltas(indexed.value, transfers.confirmed);
   diagnostics.push(...deltas.diagnostics);
   diagnostics.push(
     ...indexed.diagnostics,
-    ...validateBundles(indexed.value, path.relative(config.root, config.directories.changes)),
-    ...validateReferences(documents, indexed.value),
+    ...validateBundles(indexed.value, discovered.value.changeDirectories),
+    ...validateReferences(documents, indexed.value, transfers),
     ...relations.diagnostics,
     ...validateArchiveChanges(documents, indexed.value),
     ...(config.enabledRules.has(coverageRules.planRequirementCoverage.id)
@@ -199,6 +202,7 @@ export async function validateProject(config: Config): Promise<ValidationResult>
   return {
     documents,
     index: indexed.value,
+    transfers,
     deltas,
     incoming: relations.incoming,
     diagnostics: sortDiagnostics(diagnostics),

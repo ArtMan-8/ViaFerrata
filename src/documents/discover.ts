@@ -59,7 +59,7 @@ export async function discoverDocuments(config: Config): Promise<Result<Discover
             directory === path.join(config.documentsRoot, "archive", "changes")) &&
           identity(`${entry.name}/intent`)?.change === entry.name
         ) {
-          changeDirectories.push(entry.name);
+          changeDirectories.push(path.relative(config.root, absolute));
         }
 
         if (![".git", ".viaferrata", "node_modules"].includes(entry.name)) {

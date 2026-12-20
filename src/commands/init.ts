@@ -4,7 +4,7 @@ import path from "node:path";
 import { stringify } from "smol-toml";
 
 import { findProjectRoot } from "../cli/project.ts";
-import { documentsRootSetting, parseConfig, type Config } from "../config.ts";
+import { categories, documentsRootSetting, parseConfig, type Config } from "../config.ts";
 import { CommandError, errorCode, errorMessage, isFileError } from "../diagnostics.ts";
 import {
   applyEdit,
@@ -27,7 +27,10 @@ export interface InitResult {
 }
 
 async function checkDocumentDirectories(config: Config, io: InitIO) {
-  for (const directory of Object.values(config.directories)) {
+  for (const directory of [
+    ...Object.values(config.directories),
+    ...categories.map((category) => path.join(config.documentsRoot, "archive", category)),
+  ]) {
     let cursor = config.root;
     for (const part of path.relative(config.root, directory).split(path.sep)) {
       cursor = path.join(cursor, part);
@@ -127,7 +130,7 @@ export async function initProject(
     if (!existing && !profile) {
       throw new CommandError(
         "E_CONFIG",
-        "Выберите профиль: vf init --profile lite включает базовые проверки документов. vf init --profile strict дополнительно проверяет покрытие требований шагами Plan и критериев приёмки результатами проверок при завершении в deep-задачах.",
+        "Добавьте профиль к исходному вызову. Сохраните каталог проекта и значение --documents-root, если задали их. Варианты вызова без путей — vf init --profile lite и vf init --profile strict. В lite по умолчанию действуют базовые проверки документов. В strict для deep-задач vf validate дополнительно проверяет покрытие требований Spec шагами Plan, а vf complete при переходе в completed проверяет покрытие критериев приёмки успешными результатами.",
         currentFile,
       );
     }

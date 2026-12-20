@@ -1,45 +1,65 @@
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
 import test from "node:test";
 
-import { repo, project, run, write } from "./helpers.ts";
+import { completionChecks } from "../commands/completion-checks.ts";
+import { createDraft } from "../commands/new.ts";
+import { validateProject } from "../commands/validate.ts";
+import { loadConfig } from "../config.ts";
+import { project, write } from "./helpers.ts";
 
-void test("manually filled SRS, Research and ADR forms pass the real validator", async (t) => {
-  const root = await project(t);
-  const forms = [
-    ["srs", "viaferrata/specs/library.md", "srs-000999"],
-    ["research", "viaferrata/research/library.md", "research-000999"],
-    ["adr", "viaferrata/adr/library.md", "adr-000999"],
-  ];
-  const rendered = [];
-  for (const [type, target, id] of forms) {
-    const source = await fs.readFile(path.join(repo, "templates", `${type}.md`), "utf8");
-    const values: Record<string, string> = {
-      change_id: "change-000042",
-      document_id: id,
-      date: "2026-11-12",
-      title: "Тестовая форма",
-    };
-    const text = source.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-      assert(Object.hasOwn(values, key), key);
-      return values[key];
-    });
-    assert.match(text, /^status: draft$/m);
-    rendered.push([target, text]);
-    await write(root, target, text);
+void test("all six generated forms retain their structure and links after filling", async (t) => {
+  const root = await project(t, false);
+  await write(root, "viaferrata.toml", 'profile = "strict"\n');
+  const config = await loadConfig(root);
+  for (const type of ["change", "srs", "research", "adr"] as const) {
+    const result = await createDraft(config, type, "Экспорт CSV");
+    assert.equal(result.id, type + "-000001");
   }
-  const draft = run(["validate"], root);
-  assert.equal(draft.status, 1, draft.text);
-  assert.match(draft.text, /E_DRAFT_PLACEHOLDER/);
-  for (const [target, text] of rendered) {
-    // Test-only content represents manual completion, not real approval or evidence.
-    await write(
-      root,
-      target,
-      text.replace(/TODO\(VF\):[^\n]*/g, "Заполненное условие тестового примера."),
+
+  const draft = await validateProject(config);
+  assert.equal(draft.documents.length, 6);
+  assert.deepEqual(new Set(draft.diagnostics.map((d) => d.code)), new Set(["E_DRAFT_PLACEHOLDER"]));
+  for (const { file, raw } of draft.documents) {
+    assert(
+      draft.diagnostics.some((d) => d.file === file),
+      file,
     );
+    assert.match(raw, /^status: draft$/m);
+    assert.match(raw, /^# optional:/m);
+    assert.match(raw, /<!-- optional:/);
+    assert.doesNotMatch(raw, /\{\{/);
+    // Keep optional sections, but remove author guidance and the inactive delta example.
+    const text = raw
+      .replace(/^# optional:[\s\S]*?(?=^---$)/m, "")
+      .replace(/^[ \t]*<!--.*-->\n/gm, "")
+      .replace(/^````markdown\n[\s\S]*?^````\n/m, "")
+      .replace(/TODO\(VF\):[^\n]*/g, "Условие тестового примера.");
+    await write(root, file, text);
   }
-  const filled = run(["validate"], root);
-  assert.equal(filled.status, 0, filled.text);
+
+  const filled = await validateProject(config);
+  assert.deepEqual(filled.diagnostics, []);
+  const change = "change-000001/";
+  for (const result of [draft, filled]) {
+    const spec = result.index.documents.get(change + "spec");
+    assert(spec?.metadata);
+    assert.deepEqual(completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file), []);
+    assert.deepEqual(spec.body?.locals, new Set(["R-1", "S-1", "DOD-1"]));
+    assert.deepEqual(
+      new Set(result.incoming.get(change + "spec/R-1")),
+      new Set([
+        { source: change + "intent/AC-1", kind: "Covers" },
+        { source: change + "plan/P-1", kind: "Covers" },
+      ]),
+    );
+    assert.deepEqual(result.incoming.get(change + "intent/AC-1"), [
+      { source: change + "spec/S-1", kind: "Covers" },
+    ]);
+    assert.deepEqual(result.incoming.get(change + "plan/P-1"), [
+      { source: change + "plan/P-2", kind: "Depends on" },
+    ]);
+    assert.deepEqual(result.incoming.get("srs-000001/R-1"), [
+      { source: "srs-000001/S-1", kind: "Covers" },
+    ]);
+  }
 });

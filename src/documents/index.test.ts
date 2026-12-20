@@ -7,7 +7,8 @@ import { buildDocumentIndex, validateBundles } from "./index.ts";
 void test("indexing preserves duplicate diagnostics and checks empty bundles without document callbacks", () => {
   const first = parse(source("change-000042/intent", intentBody));
   const duplicate = { ...first, file: "duplicate.md" };
-  const result = buildDocumentIndex([first, duplicate], ["change-000043"]);
+  const directories = ["process/changes/change-000043"];
+  const result = buildDocumentIndex([first, duplicate], directories);
   assert.equal(result.value.documents.get("change-000042/intent"), first);
   assert.deepEqual(
     result.diagnostics.map((d) => [d.file, d.code]),
@@ -16,7 +17,7 @@ void test("indexing preserves duplicate diagnostics and checks empty bundles wit
       [first.file, "E_DUPLICATE_ID"],
     ],
   );
-  const empty = validateBundles(result.value, "process/changes").filter(
+  const empty = validateBundles(result.value, directories).filter(
     (d) => d.file === "process/changes/change-000043",
   );
   assert.equal(empty.length, 3);

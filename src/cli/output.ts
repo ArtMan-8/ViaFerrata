@@ -16,22 +16,24 @@ ${commandHelp}
 
 new, current, validate, scope и complete ищут ближайший viaferrata.toml вверх от cwd. Ошибка конфигурации останавливает поиск.
 current показывает принятые SRS, требования, связанные сценарии и рабочие дельты.
-Для scope укажите ровно один флаг.
+Для scope выберите один режим.
 --check сверяет маски Spec с принятыми и проверяет изменённые пути Git.
 --digest выводит сумму масок рабочей Spec.
 --record после согласования записывает в approval.yaml исходную базу Git и суммы масок и списка completion_checks. При принятой дельте сохраняет исходную базу.
+--recover <commit> восстанавливает отсутствующий approval.yaml по полному или однозначному сокращённому SHA принятого коммита и рабочей Spec, затем проверяет пути. При отказе по путям запись сохраняется.
 init использует path либо cwd; первое подключение внутри другого проекта запрещено.
 Опции --profile и --documents-root допускаются до и после init, значение — через пробел или =; повторы запрещены.
 --help и --version используются самостоятельно, без команды и других опций.
 init подключает существующий каталог; для новой конфигурации обязателен --profile.
 new создаёт комплект change или один документ выбранного типа по форме пакета.
 validate проверяет метаданные, ID, обязательные разделы, placeholders и существование ссылок, без изменения файлов.
-complete проверяет условия завершения deep-задачи и обновляет execution рабочего Plan.
+complete без опций проверяет условия завершения deep-задачи и обновляет execution рабочего Plan.
+--check-deltas сверяет подтверждения modify и remove для завершённого рабочего комплекта без записи.
 Инструкции: ${instructionFiles.workflow}
 Руководство форм: ${instructionFiles.templates}
 `;
 export const limitations =
-  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope --check, условия завершения задачи — vf complete.";
+  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope change-NNNNNN --check. Для выбранной deep-задачи vf complete change-NNNNNN проверяет условия допуска и при успехе переводит Plan в completed. Одного успеха vf validate для перехода недостаточно.";
 
 export function initReport(result: InitResult): string {
   const { config, files, instructions } = result;
@@ -52,13 +54,13 @@ export function createdReport(config: Config, id: string, destination: string): 
   const relative = path.relative(config.root, destination);
 
   if (!id.startsWith("change-")) {
-    return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}`;
+    return `Создан ${id}: ${path.basename(destination)}. Черновик требует заполнения.\n${relative}\nДо создания файловых ссылок выберите имя файла по разделу «Назначение разделов» руководства форм из vf --help.`;
   }
 
   return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
 ${relative}
-Статус: draft. В Spec укажите scope в метаданных и completion_checks в разделе Definition of Done.
-Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record.`;
+Статус: draft. В метаданных Spec укажите scope, если меняете файлы за пределами трёх документов задачи и каталога идей. Включите путь к каждой изменяемой SRS. Укажите completion_checks в разделе Definition of Done.
+Заполните Intent, Spec и Plan и покажите их владельцу. Только после согласования выполните vf scope ${id} --record и при успехе сразу vf scope ${id} --check.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {

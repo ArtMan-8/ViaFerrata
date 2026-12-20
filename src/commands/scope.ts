@@ -147,23 +147,35 @@ async function readSpec(directory: string, change: string) {
   }
 }
 
-export async function checkScope(
-  config: Config,
-  change: string,
-  mode: "check" | "digest" | "record",
-  accepted?: ChangeInput,
-) {
+async function readScope(config: Config, change: string) {
   const directory = path.join(config.directories.changes, change);
   const spec = await readSpec(directory, change);
   const masks = scopePatterns(spec.metadata.fields.scope, spec.file);
   const digest = createHash("sha256").update(JSON.stringify(masks)).digest("hex");
+  return { directory, spec, masks, digest };
+}
+
+export async function checkScope(
+  config: Config,
+  change: string,
+  mode: "check" | "digest" | "record" | { recover: string },
+) {
+  if (mode === "check") {
+    return (await checkAcceptedScope(config, change)).message;
+  }
+
+  const { directory, spec, digest } = await readScope(config, change);
   if (mode === "digest") {
     return digest;
   }
 
-  if (mode === "record") {
-    const checks = completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file);
-    return recordApproval(config.root, change, digest, completionDigest(checks), async () => {
+  const checks = completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file);
+  return recordApproval(
+    config.root,
+    change,
+    digest,
+    completionDigest(checks),
+    async () => {
       if ((await readSpec(directory, change)).raw !== spec.raw) {
         throw new CommandError(
           "E_CONFLICT",
@@ -171,9 +183,13 @@ export async function checkScope(
           spec.file,
         );
       }
-    });
-  }
+    },
+    mode === "record" ? undefined : mode.recover,
+  );
+}
 
+export async function checkAcceptedScope(config: Config, change: string, accepted?: ChangeInput) {
+  const { directory, masks, digest } = await readScope(config, change);
   const input = accepted ?? (await readChangeInput(config.root, change, "approval"));
   const scope = input.data.scope_check;
   const { base, digest: acceptedDigest } = readScopeCheck(scope, input.file);
@@ -188,8 +204,10 @@ export async function checkScope(
   const relative = path.relative(config.root, directory).split(path.sep).join("/");
   const own = new Set(requiredChangeTypes.map((kind) => relative + "/" + kind + ".md"));
   const patterns = masks.map((mask) => mask.split("/"));
-  return changedPaths(config.root, base, (name) => {
+  const message = await changedPaths(config, base, (name) => {
     const parts = name.split("/");
     return own.has(name) || patterns.some((mask) => matches(mask, parts));
   });
+
+  return { base, message };
 }

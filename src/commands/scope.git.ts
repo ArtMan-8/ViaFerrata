@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { parseConfig } from "../config.ts";
+import { parseConfig, type Config } from "../config.ts";
 import { CommandError, errorMessage } from "../diagnostics.ts";
 
 const execute = promisify(execFile);
@@ -65,13 +65,27 @@ export async function baseConfig(root: string, base: string) {
   } catch (error) {
     throw new CommandError(
       "E_CONFIG",
-      "Проверьте viaferrata.toml в базовом коммите: до первой задачи сохраните подключение и настройки проекта отдельным коммитом. Причина: " +
+      "Не удалось прочитать настройки в базовом коммите. Проверьте доступность исходного коммита и viaferrata.toml в нём. Для первой записи достаточно коммита с настройками проекта. Причина: " +
         errorMessage(error),
       "viaferrata.toml",
     );
   }
 
   return parseConfig(root, raw);
+}
+
+export async function recoveryBase(root: string, prefix: string) {
+  // Resolve object IDs only. Revision syntax can select a branch with a hexadecimal name.
+  const base = (await git(root, ["rev-parse", "--disambiguate=" + prefix])).trim();
+  if (!base || base.includes("\n") || !base.startsWith(prefix.toLowerCase())) {
+    throw new CommandError(
+      "E_FIELD",
+      "Укажите полный SHA доступного коммита или его однозначное сокращение.",
+      "scope_check.base",
+    );
+  }
+
+  return base;
 }
 
 export async function verifyBase(root: string, base: string, head: string) {
@@ -85,12 +99,17 @@ export async function verifyBase(root: string, base: string, head: string) {
   await git(root, ["merge-base", "--is-ancestor", base, head]);
 }
 
-export async function changedPaths(root: string, base: string, allowed: (name: string) => boolean) {
+export async function changedPaths(
+  { root, documentsRoot }: Config,
+  base: string,
+  allowed: (name: string) => boolean,
+) {
   const head = await gitHead(root);
   await verifyBase(root, base, head);
 
+  const ideasPrefix = path.relative(root, documentsRoot).split(path.sep).join("/") + "/ideas/";
   const index = records(await git(root, ["ls-files", "-v", "-z"]));
-  const hidden = index.find((entry) => /^[a-zS] /.test(entry));
+  const hidden = index.find((entry) => /^[a-zS] /.test(entry) && !entry.startsWith(ideasPrefix, 2));
   if (hidden) {
     throw new CommandError(
       "E_UNSUPPORTED",
@@ -134,6 +153,10 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
       if (!header || !name) {
         throw new CommandError("E_IO", "Неизвестный формат diff. Проверьте состояние Git.", root);
       }
+      if (name.startsWith(ideasPrefix)) {
+        continue;
+      }
+
       const ordinary = (mode: string) => ["000000", "100644", "100755"].includes(mode);
       check(layer, name, header[3] === "U" || !ordinary(header[1]) || !ordinary(header[2]));
     }
@@ -142,6 +165,10 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
   for (const name of records(
     await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]),
   )) {
+    if (name.startsWith(ideasPrefix)) {
+      continue;
+    }
+
     try {
       const stat = await fs.lstat(path.join(root, name));
       check("untracked", name, !stat.isFile());
@@ -156,7 +183,7 @@ export async function changedPaths(root: string, base: string, allowed: (name: s
 
   if (problems.length) {
     problems.push(
-      "Сохраните файлы и индекс без изменений. Сверьте текущий diff с исходным. Отделите независимые правки, сохранив чужие изменения. Если для задачи нужны дополнительные пути, согласуйте их.",
+      "Сохраните файлы и индекс этой копии без изменений. Сверьте текущий diff с исходным. До успешной повторной проверки здесь допустим только анализ без записи. Если задаче нужны дополнительные пути, согласуйте их.",
     );
     throw new CommandError("E_SCOPE", problems.join("\n"), root);
   }

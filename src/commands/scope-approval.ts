@@ -7,7 +7,7 @@ import { CommandError, errorCode, errorMessage, isFileError } from "../diagnosti
 import { applyEdit, readTarget, unchanged } from "../file-edit.ts";
 import { checkPath } from "../filesystem.ts";
 import { changeInputPath, parseChangeInput } from "./change-input.ts";
-import { baseConfig, gitHead, verifyBase } from "./scope.git.ts";
+import { baseConfig, gitHead, recoveryBase, verifyBase } from "./scope.git.ts";
 
 export function readScopeCheck(data: unknown, file: string) {
   if (
@@ -37,17 +37,26 @@ export async function recordApproval(
   digest: string,
   completion: string,
   verifySpec: () => Promise<void>,
+  recover?: string,
 ) {
   const file = changeInputPath(root, change, "approval");
   try {
     await checkPath(file);
     const before = await readTarget(file, fs);
+    if (recover !== undefined && before) {
+      throw new CommandError(
+        "E_CONFLICT",
+        "approval.yaml уже существует. Проверьте принадлежность записи и принятые условия.",
+        file,
+      );
+    }
+
     const next = `Проверьте изменённые пути командой vf scope ${change} --check.`;
     const changed: string[] = [];
     let base: string;
     async function verifyInputs() {
       const current = await gitHead(root);
-      if (!before && current !== base) {
+      if (!before && recover === undefined && current !== base) {
         throw new CommandError(
           "E_CONFLICT",
           "HEAD изменился во время записи. Проверьте исходную базу.",
@@ -55,7 +64,7 @@ export async function recordApproval(
         );
       }
 
-      if (before) {
+      if (before || recover !== undefined) {
         await verifyBase(root, base, current);
       }
 
@@ -68,12 +77,17 @@ export async function recordApproval(
       const parsed = parseChangeInput(before.bytes, file);
       document = parsed.document;
       const scope = readScopeCheck(parsed.data.scope_check, file);
-      if (!sha256(scope.digest) || !sha256(parsed.data.completion_digest)) {
-        throw new CommandError(
-          "E_FIELD",
-          "Восстановите SHA-256 в scope_check.digest и completion_digest.",
-          file,
-        );
+      for (const [field, value] of [
+        ["scope_check.digest", scope.digest],
+        ["completion_digest", parsed.data.completion_digest],
+      ] as const) {
+        if (!sha256(value)) {
+          throw new CommandError(
+            "E_FIELD",
+            `Неверный формат SHA-256 в ${field}. Сохраните файл и сверьте его с исходной записью этой задачи.`,
+            file,
+          );
+        }
       }
 
       base = scope.base;
@@ -106,7 +120,11 @@ export async function recordApproval(
       }
       document.set("completion_digest", completion);
     } else {
-      base = await gitHead(root);
+      base = recover === undefined ? await gitHead(root) : await recoveryBase(root, recover);
+      if (recover !== undefined) {
+        await verifyInputs();
+      }
+
       document = new Document({
         scope_check: { base, digest },
         completion_digest: completion,
@@ -116,10 +134,35 @@ export async function recordApproval(
     const directory = path.dirname(file);
     await checkPath(directory);
     await fs.mkdir(directory, { recursive: true });
-    await applyEdit({ file, before, after: Buffer.from(document.toString()) }, fs, {
-      command: "scope",
-      verifyInputs,
-    });
+    const completed: string[] = [];
+    let cleanupError;
+    try {
+      await applyEdit({ file, before, after: Buffer.from(document.toString()) }, fs, {
+        command: "scope",
+        verifyInputs,
+        completed,
+      });
+    } catch (error) {
+      // A failed unlink can leave both the published approval and its temporary link.
+      if (!completed.length || !(error instanceof CommandError)) {
+        throw error;
+      }
+
+      if (recover === undefined) {
+        throw new CommandError(
+          error.code,
+          `Файл ${path.relative(root, file)} создан. База: ${base}. ${error.message} Сверьте файл и устраните причину сбоя до проверки путей.`,
+          error.file,
+          { cause: error },
+        );
+      }
+
+      cleanupError = error.diagnostic;
+    }
+
+    if (recover !== undefined) {
+      return { message: `${change}: approval.yaml восстановлен. База: ${base}.`, cleanupError };
+    }
 
     if (!before) {
       return `${change}: approval.yaml создан. База: ${base}. ${next}`;

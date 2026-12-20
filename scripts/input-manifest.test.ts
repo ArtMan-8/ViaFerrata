@@ -31,6 +31,8 @@ void test("manifest records exact bytes, new files and deterministic path order"
   }
   await write(root, "src/Z.ts", "a\n");
   await write(root, "src/a.ts", "b\n");
+  const skill = "skills/vf-explore/SKILL.md";
+  await write(root, skill, "# Explore\n");
   const first = await inputManifest(root);
   assert.deepEqual(
     first.files.map((file) => file.path),
@@ -45,6 +47,7 @@ void test("manifest records exact bytes, new files and deterministic path order"
       "oxlint.config.mts",
       "package-lock.json",
       "package.json",
+      skill,
       "src/Z.ts",
       "src/a.ts",
       "tsconfig.build.json",
@@ -65,14 +68,14 @@ void test("manifest records exact bytes, new files and deterministic path order"
     hash.update("\n");
   }
   assert.equal(first.aggregate, hash.digest("hex"));
-  await write(root, "src/a.ts", "  b\r\n");
+  await write(root, skill, "  # Explore\r\n");
   const formatted = await inputManifest(root);
   assert.notEqual(formatted.aggregate, first.aggregate);
   assert.deepEqual(
     formatted.files
       .filter((file, i) => file.sha256 !== first.files[i].sha256)
       .map((file) => file.path),
-    ["src/a.ts"],
+    [skill],
   );
   await write(root, "src/new.ts", "");
   const added = await inputManifest(root);

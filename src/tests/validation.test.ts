@@ -5,38 +5,54 @@ import test from "node:test";
 
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
-import { fixtureRoot, project, run, write, edit, snapshot, objectValue } from "./helpers.ts";
+import {
+  runMocked,
+  fixtureRoot,
+  project,
+  run,
+  write,
+  edit,
+  snapshot,
+  objectValue,
+} from "./helpers.ts";
 
 const intentPath = "viaferrata/changes/change-000042/intent.md";
 const planPath = "viaferrata/changes/change-000042/plan.md";
 const specPath = "viaferrata/changes/change-000042/spec.md";
 
-for (const documentsRoot of ["viaferrata", "process"]) {
-  void test(`empty change directory is diagnosed under ${documentsRoot}`, async (t) => {
-    const root = await project(t, false);
-    await write(root, "viaferrata.toml", `profile = "lite"\ndocuments_root = "${documentsRoot}"\n`);
-    assert.equal(run(["validate"], root).status, 0);
-    const directory = `${documentsRoot}/changes/change-000007`;
-    await fs.mkdir(path.join(root, directory), { recursive: true });
-    const before = await snapshot(root);
-    const result = run(["validate"], root);
-    assert.equal(result.status, 1, result.text);
-    for (const type of ["intent", "spec", "plan"]) {
-      assert(
-        result.text
-          .split("\n")
-          .some(
-            (line) =>
-              line.startsWith(`${directory}:1:1 E_STRUCTURE:`) && line.includes(`${type}.md`),
-          ),
-        result.text,
+for (const documentsRoot of ["viaferrata", "docs/process"]) {
+  for (const folder of ["changes", "archive/changes"]) {
+    void test(`empty change directory is diagnosed under ${documentsRoot}/${folder}`, async (t) => {
+      const root = await project(t, false);
+      await write(
+        root,
+        "viaferrata.toml",
+        `profile = "lite"\ndocuments_root = "${documentsRoot}"\n`,
       );
-    }
-    assert.deepEqual(await snapshot(root), before);
-    const created = run(["new", "change", "Следующая задача"], root);
-    assert.equal(created.status, 0, created.text);
-    assert.match(created.text, /change-000008/);
-  });
+      assert.equal((await runMocked(t, ["validate"], root)).status, 0);
+      const directory = `${documentsRoot}/${folder}/change-000050`;
+      await fs.mkdir(path.join(root, directory), { recursive: true });
+      const before = await snapshot(root);
+      const result = await runMocked(t, ["validate"], root);
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stderr.match(/E_STRUCTURE/g)?.length, 3);
+      for (const type of ["intent", "spec", "plan"]) {
+        assert(
+          result.stderr
+            .split("\n")
+            .some(
+              (line) =>
+                line.startsWith(`${directory}:1:1 E_STRUCTURE:`) && line.includes(`${type}.md`),
+            ),
+          result.stderr,
+        );
+      }
+      assert.deepEqual(await snapshot(root), before);
+      const created = await runMocked(t, ["new", "change", "Следующая задача"], root);
+      assert.equal(created.status, 0, created.stdout);
+      assert.match(created.stdout, /change-000051/);
+    });
+  }
 }
 
 void test("non-Markdown residue and malformed document do not hide an incomplete bundle", async (t) => {
@@ -340,7 +356,6 @@ void test("completed plans preserve typed document references", async (t) => {
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
   assert.match(result.stdout, /не подтверждает согласование человеком и не запускает тесты/);
-  assert.match(result.stdout, /условия завершения задачи — vf complete/);
 });
 
 void test("wrong YAML target type and a missing standalone document are diagnosed", async (t) => {

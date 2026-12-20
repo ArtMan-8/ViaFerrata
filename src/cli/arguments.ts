@@ -6,12 +6,12 @@ import { addressIdentity } from "../documents/schema.ts";
 export type DraftType = (typeof draftTypes)[number];
 
 export type Arguments =
-  | { command: "complete"; change: string }
+  | { command: "complete"; change: string; checkDeltas: boolean }
   | { command: "current"; target?: string }
   | { command: "help" }
   | { command: "version" }
   | { command: "validate" }
-  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] }
+  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] | { recover: string } }
   | { command: "init"; path?: string; documentsRoot?: string; profile?: "lite" | "strict" }
   | { command: "new"; type: DraftType; title: string };
 
@@ -22,8 +22,11 @@ const usageForms = {
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
   current: ["vf current", "vf current srs-NNNNNN", "vf current srs-NNNNNN/R-N"],
   validate: ["vf validate"],
-  scope: scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
-  complete: ["vf complete change-NNNNNN"],
+  scope: [
+    ...scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
+    "vf scope change-NNNNNN --recover <commit>",
+  ],
+  complete: ["vf complete change-NNNNNN", "vf complete change-NNNNNN --check-deltas"],
 };
 
 export const commandHelp = Object.values(usageForms).flat().join("\n");
@@ -53,8 +56,10 @@ export function argumentsFor(argv: string[]): Arguments {
     profile: { type: "string" },
     "documents-root": { type: "string" },
     check: { type: "boolean" },
+    "check-deltas": { type: "boolean" },
     digest: { type: "boolean" },
     record: { type: "boolean" },
+    recover: { type: "string" },
   } as const;
   const globalInvocation = argv[0] === "--help" || argv[0] === "--version";
   let parsed;
@@ -114,21 +119,35 @@ export function argumentsFor(argv: string[]): Arguments {
     throw usage();
   }
 
-  const modes = scopeModes.filter((mode) => values[mode]);
+  const checkDeltas = values["check-deltas"] === true;
+  if (checkDeltas && command !== "complete") {
+    throw usage();
+  }
+
+  const mode = scopeModes.find((name) => values[name]);
+  const { recover } = values;
   if (command === "scope") {
     if (
       positionals.length !== 2 ||
       !argument ||
       !addressIdentity(argument)?.bundle ||
-      modes.length !== 1
+      seen.size !== 1
     ) {
       throw usage();
     }
 
-    return { command, change: argument, mode: modes[0] };
+    if (mode) {
+      return { command, change: argument, mode };
+    }
+
+    if (!recover || !/^[a-f0-9]{4,64}$/i.test(recover)) {
+      throw usage();
+    }
+
+    return { command, change: argument, mode: { recover } };
   }
 
-  if (modes.length) {
+  if (mode || recover !== undefined) {
     throw usage();
   }
 
@@ -150,7 +169,7 @@ export function argumentsFor(argv: string[]): Arguments {
     argument &&
     addressIdentity(argument)?.bundle
   ) {
-    return { command, change: argument };
+    return { command, change: argument, checkDeltas };
   }
 
   if (command === "current" && positionals.length <= 2) {

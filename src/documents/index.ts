@@ -14,7 +14,7 @@ export function buildDocumentIndex<T extends IndexedDocument>(
   const diagnostics: Diagnostic[] = [];
   const index = new Map<string, T>();
   const bundles = new Map<string, Map<DocumentType, T>>(
-    changeDirectories.map((change) => [change, new Map()]),
+    changeDirectories.map((directory) => [path.basename(directory), new Map()]),
   );
 
   for (const doc of documents) {
@@ -53,19 +53,19 @@ export function buildDocumentIndex<T extends IndexedDocument>(
   return { value: { documents: index, bundles }, diagnostics };
 }
 
-export function validateBundles(index: DocumentIndex, changesPath: string): Diagnostic[] {
+export function validateBundles(
+  index: DocumentIndex,
+  changeDirectories: readonly string[],
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
+  const paths = Map.groupBy(changeDirectories, (directory) => path.basename(directory));
   for (const [change, bundle] of index.bundles) {
     const first = bundle.values().next().value;
     for (const type of requiredChangeTypes) {
       if (!bundle.has(type)) {
         const message = `Нет обязательного ${type}.md; восстановите комплект.`;
-        if (first) {
-          diagnostics.push(diagnostic(first.file, bundleRules.completeChange, message));
-        } else {
-          diagnostics.push(
-            diagnostic(path.join(changesPath, change), bundleRules.completeChange, message),
-          );
+        for (const file of first ? [first.file] : (paths.get(change) ?? [])) {
+          diagnostics.push(diagnostic(file, bundleRules.completeChange, message));
         }
       }
     }

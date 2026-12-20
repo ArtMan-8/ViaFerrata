@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { CommandError } from "../diagnostics.ts";
 import { instructionFiles } from "../resources.ts";
-import { temporary, write, run, snapshot } from "../tests/helpers.ts";
+import { temporary, write, run, runMocked, snapshot } from "../tests/helpers.ts";
 import { initProject, type InitIO } from "./init.ts";
 
 const fault = () => Object.assign(new Error("controlled IO failure"), { code: "EIO" });
@@ -248,5 +248,53 @@ for (const operation of ["close", "unlink"] as const) {
     assert.deepEqual(remaining[".gitignore"], before[".gitignore"]);
     const temporaryFiles = Object.keys(remaining).filter((name) => name.startsWith(".vf-init-"));
     assert.equal(temporaryFiles.length, operation === "unlink" ? 1 : 0);
+  });
+}
+
+for (const documentsRoot of ["viaferrata", "docs/process"]) {
+  const args = ["init", "--profile", "lite"];
+  if (documentsRoot !== "viaferrata") {
+    args.push("--documents-root", documentsRoot);
+  }
+  const archive = documentsRoot + "/archive";
+  const categories = ["changes", "specs", "research", "adr"];
+  for (const directory of [archive, ...categories.map((name) => archive + "/" + name)]) {
+    for (const kind of ["file", "symlink"]) {
+      void test(`init rejects ${kind} at ${directory} before writing`, async (t) => {
+        const root = await temporary(t);
+        if (kind === "file") {
+          await write(root, directory, "keep");
+          await write(root, "AGENTS.md", "# Project");
+          await write(root, ".gitignore", "dist");
+        } else {
+          const link = path.join(root, directory);
+          await fs.mkdir(path.dirname(link), { recursive: true });
+          await fs.symlink(await temporary(t), link);
+        }
+        const before = await snapshot(root);
+        const result = await runMocked(t, args, root);
+        assert.equal(result.status, 2, result.stderr);
+        const code = kind === "file" ? "E_CONFIG" : "E_UNSUPPORTED";
+        assert.ok(result.stderr.startsWith(directory + ":1:1 " + code), result.stderr);
+        assert.deepEqual(await snapshot(root), before);
+      });
+    }
+  }
+  void test(`init accepts absent and existing archive under ${documentsRoot}`, async (t) => {
+    for (const existing of [false, true]) {
+      const root = await temporary(t);
+      if (existing) {
+        for (const name of categories) {
+          await fs.mkdir(path.join(root, archive, name), { recursive: true });
+        }
+      }
+      const first = await runMocked(t, args, root);
+      assert.equal(first.status, 0, first.stderr);
+      const before = await snapshot(root);
+      const validation = await runMocked(t, ["validate"], root);
+      assert.equal(validation.status, 0, validation.stderr);
+      assert.equal((await runMocked(t, ["init"], root)).status, 0);
+      assert.deepEqual(await snapshot(root), before);
+    }
   });
 }
