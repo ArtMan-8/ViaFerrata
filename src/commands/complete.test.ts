@@ -355,6 +355,44 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const lite = cli();
   assert.equal(lite.status, 0, lite.text);
 
+  await t.test(
+    "only verification-coverage requires at least one recognized AC",
+    async (subtest) => {
+      const spec = await fs.readFile(path.join(root, dir, "spec.md"), "utf8");
+      subtest.after(async () => {
+        await write(root, "viaferrata.toml", 'profile = "lite"\n');
+        await write(root, intentPath, intent);
+        await write(root, dir + "spec.md", spec);
+      });
+      const withoutAC = plan.split("  - Covers:")[0];
+      await write(root, intentPath, intent.split("### AC-1:")[0] + "Сохранить заголовок CSV.\n");
+      await write(root, dir + "spec.md", spec.replace("[change-000042/intent/AC-1]", "Intent"));
+      for (const [toml, required] of [
+        ['profile = "strict"', true],
+        ['profile = "lite"\nrequired_checks = ["verification-coverage"]', true],
+        ['profile = "lite"\nrequired_checks = ["plan-requirement-coverage"]', false],
+        ['profile = "lite"', false],
+      ] as const) {
+        await write(root, "viaferrata.toml", toml + "\n");
+        await write(root, dir + "plan.md", withoutAC);
+        const attempt = cli();
+        assert.match(attempt.stderr, /W_FORM: \[intent-criteria\]/);
+        assert.equal(attempt.status, required ? 2 : 0, attempt.text);
+        if (required) {
+          assert.match(
+            attempt.stderr,
+            /intent\.md:1:1 E_COMPLETION_BLOCKED: \[verification-coverage\]/,
+          );
+          assert.match(attempt.stderr, /Acceptance Criteria.*### AC-1:.*Verification:/);
+        }
+        assert.equal(
+          await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
+          required ? withoutAC : withoutAC.replace("'in_progress'", "completed"),
+        );
+      }
+    },
+  );
+
   await write(root, dir + "plan.md", plan);
   await edit(root, dir + "spec.md", (s) =>
     s.replace(

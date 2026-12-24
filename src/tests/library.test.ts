@@ -5,7 +5,7 @@ import { completionChecks } from "../commands/completion-checks.ts";
 import { createDraft } from "../commands/new.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
-import { project, write } from "./helpers.ts";
+import { edit, project, write } from "./helpers.ts";
 
 void test("all six generated forms retain their structure and links after filling", async (t) => {
   const root = await project(t, false);
@@ -27,10 +27,12 @@ void test("all six generated forms retain their structure and links after fillin
     assert.match(raw, /^status: draft$/m);
     assert.match(raw, /^# optional:/m);
     assert.match(raw, /<!-- optional:/);
+    assert.match(raw, /^# guidance:/m, file);
+    assert.match(raw, /<!-- guidance:/, file);
     assert.doesNotMatch(raw, /\{\{/);
     // Keep optional sections, but remove author guidance and the inactive delta example.
     const text = raw
-      .replace(/^# optional:[\s\S]*?(?=^---$)/m, "")
+      .replace(/^# (?:optional|guidance):[\s\S]*?(?=^---$)/m, "")
       .replace(/^[ \t]*<!--.*-->\n/gm, "")
       .replace(/^````markdown\n[\s\S]*?^````\n/m, "")
       .replace(/TODO\(VF\):[^\n]*/g, "Условие тестового примера.");
@@ -62,4 +64,72 @@ void test("all six generated forms retain their structure and links after fillin
       { source: "srs-000001/S-1", kind: "Covers" },
     ]);
   }
+
+  await t.test("a minimal change can cite its AC after both Covers links are updated", async () => {
+    const dir = "viaferrata/changes/" + change;
+    const ac = change + "intent/AC-1";
+    await edit(root, dir + "spec.md", (s) =>
+      s
+        .replace(/### R-1:[\s\S]*?## Definition of Done/, `[${ac}]\n\n## Definition of Done`)
+        .replace(/### DOD-1:[\s\S]*/, ""),
+    );
+    const broken = await validateProject(config);
+    assert.equal(broken.diagnostics.length, 2);
+    assert.deepEqual(
+      new Set(broken.diagnostics.map((d) => [d.file, d.code])),
+      new Set([
+        [dir + "intent.md", "E_REFERENCE_TARGET"],
+        [dir + "plan.md", "E_REFERENCE_TARGET"],
+      ]),
+    );
+
+    await edit(root, dir + "intent.md", (s) =>
+      s
+        .replace(/## Examples[\s\S]*?## Acceptance Criteria/, "## Acceptance Criteria")
+        .replace(/- Covers:\n  - .*\n/, ""),
+    );
+    await edit(root, dir + "plan.md", (s) =>
+      s
+        .replace(/## Technical Approach[\s\S]*?## Steps/, "## Steps")
+        .replace(/  - Targets:.*\n/, "")
+        .replace(change + "spec/R-1", ac)
+        .replace(/- \[ \] P-2:[\s\S]*/, ""),
+    );
+    const minimal = await validateProject(config);
+    assert.deepEqual(minimal.diagnostics, []);
+    const spec = minimal.index.documents.get(change + "spec")?.body;
+    assert.deepEqual(spec?.locals, new Set());
+    assert.deepEqual(
+      spec?.references.map((ref) => ref.value),
+      [ac],
+    );
+    assert.deepEqual(minimal.incoming.get(ac), [{ source: change + "plan/P-1", kind: "Covers" }]);
+  });
+
+  await t.test("standalone forms can omit optional sections and retain their links", async () => {
+    const srs = "viaferrata/specs/srs-000001.md";
+    const research = "viaferrata/research/research-000001.md";
+    const adr = "viaferrata/adr/adr-000001.md";
+    const link = draft.index.documents.get("adr-000001")?.raw.match(/^# research:\n#   - .+$/m);
+    assert(link);
+    await edit(root, srs, (s) => s.replace(/## Scenarios[\s\S]*/, ""));
+    await edit(root, research, (s) =>
+      s
+        .replace(/## Options and Trade-offs[\s\S]*?## Conclusion/, "## Conclusion")
+        .replace(/## Limitations and Open Questions[\s\S]*/, ""),
+    );
+    await edit(root, adr, (s) =>
+      s
+        .replace("status: draft", "status: draft\n" + link[0].replace(/^# /gm, ""))
+        .replace(/## Decision Drivers[\s\S]*?## Decision Outcome/, "## Decision Outcome")
+        .replace(/- Хорошо:[\s\S]*?### Confirmation/, "### Confirmation")
+        .replace(/## Pros and Cons of the Options[\s\S]*/, ""),
+    );
+    const minimal = await validateProject(config);
+    assert.deepEqual(minimal.diagnostics, []);
+    assert.deepEqual(minimal.index.documents.get("srs-000001")?.body?.locals, new Set(["R-1"]));
+    assert.equal(minimal.incoming.has("srs-000001/R-1"), false);
+    const decision = minimal.index.documents.get("adr-000001");
+    assert.deepEqual(decision?.metadata?.fields.research, ["research-000001"]);
+  });
 });
