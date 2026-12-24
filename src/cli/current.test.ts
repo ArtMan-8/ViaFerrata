@@ -119,7 +119,6 @@ async function change(
     source(
       name + "/spec",
       `# Экспорт\n\n## Change Boundaries\n\n## Requirements\n\n${requirements}\n\n## Definition of Done\n`,
-      'scope:\n  - "src/**"\n',
     ).raw,
   );
   await write(

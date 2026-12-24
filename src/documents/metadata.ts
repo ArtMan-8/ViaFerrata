@@ -22,7 +22,6 @@ const fieldNames = new Set([
   "execution",
   "created",
   "updated",
-  "scope",
   "origin",
   "research",
   "adr",
@@ -231,13 +230,9 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
     }
   }
 
-  for (const key of ["scope", "origin", "research", "adr", "supersedes"]) {
+  for (const key of ["origin", "research", "adr", "supersedes"]) {
     if (!(key in front.value.fields)) {
       continue;
-    }
-
-    if (key === "scope" && type !== "spec") {
-      field(key, metadataRules.scopeDocumentType, "scope разрешён только в задачной Spec.");
     }
 
     if (key === "supersedes" && !["intent", "srs", "research", "adr"].includes(type)) {
@@ -249,26 +244,24 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
     if (!isSeq(node) || !nonemptyStrings(values)) {
       field(
         key,
-        key === "scope" ? metadataRules.scopeList : referenceRules.referenceList,
-        `${key} должен быть непустым массивом строк${key === "scope" ? "" : " через дефисы"}; исправьте форму.`,
+        referenceRules.referenceList,
+        `${key} должен быть непустым массивом строк через дефисы; исправьте форму.`,
       );
 
       continue;
     }
 
-    if (key !== "scope" && node.flow) {
+    if (node.flow) {
       field(key, referenceRules.referenceListStyle, `${key}: используйте список через дефисы.`);
     }
 
-    if (key !== "scope") {
-      values.forEach((value, i) =>
-        references.push({
-          value,
-          key,
-          offset: start + (isNode(node.items[i]) ? (node.items[i].range?.[0] ?? 0) : 0),
-        }),
-      );
-    }
+    values.forEach((value, i) =>
+      references.push({
+        value,
+        key,
+        offset: start + (isNode(node.items[i]) ? (node.items[i].range?.[0] ?? 0) : 0),
+      }),
+    );
   }
 
   return {

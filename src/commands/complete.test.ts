@@ -48,9 +48,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
     );
   }
   await edit(root, dir + "spec.md", (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n");
+  const local = ".viaferrata/changes/" + change + "/";
+  const scopeFile = local + "scope.yaml";
+  await write(root, scopeFile, "scope: [src/export.js]\n");
   const digest = run(["scope", change, "--digest"], root).stdout.trim();
   const policy = createHash("sha256").update('["test"]').digest("hex");
-  const local = ".viaferrata/changes/" + change + "/";
   const acceptance = local + "approval.yaml";
   const results = local + "checks.yaml";
   const approval = `scope_check: {base: "${base}", digest: "${digest}"}\ncompletion_digest: "${policy}"\n`;
@@ -71,6 +73,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
   });
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
+  const masks = path.join(root, scopeFile);
+  await fs.rename(masks, masks + ".saved");
+  assert.match(cli().stderr, /scope\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
+  await fs.rename(masks + ".saved", masks);
   const advice =
     "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
   const failurePrefix = results + ":1:1 E_COMPLETION_BLOCKED: ";
@@ -215,7 +222,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, "outside", "outside scope");
   assert.match(cli().stderr, /outside/);
   await fs.unlink(path.join(root, "outside"));
-  await edit(root, dir + "spec.md", (s) => s.replace("src/export.js", "*"));
+  await write(root, scopeFile, 'scope: ["*"]\n');
+  assert.match(cli().stderr, /E_SCOPE:.*scope\.yaml/);
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await write(
     root,
     acceptance,
@@ -431,6 +440,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.match(scope.stderr, /E_SCOPE:[\s\S]*untracked: "other\/notes\.txt" — путь вне scope\./);
   assert.doesNotMatch(scope.stderr, /ideas/);
   assert.deepEqual(await readPlan(), completed);
+  await fs.rename(masks, masks + ".saved");
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
   await t.test("repeat after an out-of-scope edit requires a check before further writes", () => {

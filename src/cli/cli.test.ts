@@ -66,12 +66,17 @@ void test("new and validate discover the nearest project and never skip invalid 
   assert.equal(location, path.join("viaferrata", "changes", "change-000001"));
   assert.match(
     hint.join(" "),
-    /draft.*метаданных Spec.*scope, если.*трёх документов задачи и каталога идей.*путь к каждой изменяемой SRS.*completion_checks.*Definition of Done/,
+    /draft.*\.viaferrata\/changes\/change-000001\/scope\.yaml.*SRS и архива.*scope: \[\].*Spec.*completion_checks.*Definition of Done/,
   );
   assert.match(
     hint.join(" "),
-    /покажите их владельцу.*после согласования.*vf scope change-000001 --record и при успехе сразу vf scope change-000001 --check/,
+    /Покажите владельцу.*вместе с масками.*после согласования.*vf scope change-000001 --record и при успехе сразу vf scope change-000001 --check/,
   );
+  const masks = ".viaferrata/changes/change-000001/scope.yaml";
+  const missing = run(["scope", "change-000001", "--digest"], child);
+  assert.equal(missing.status, 2);
+  assert.ok(missing.stderr.includes(masks + ":1:1 E_DOCUMENT_NOT_FOUND"));
+  await write(root, masks, "scope: []\n");
   const digest = run(["scope", "change-000001", "--digest"], child);
   assert.equal(digest.status, 0, digest.text);
   assert.equal(digest.stderr, "");

@@ -10,7 +10,5 @@ export const metadataRules = {
   calendarDate: { id: "calendar-date", code: "W_FORM" },
   chronologicalDates: { id: "chronological-dates", code: "W_FORM" },
   stateFields: { id: "state-fields", code: "W_FORM" },
-  scopeDocumentType: { id: "scope-document-type", code: "W_FORM" },
   supersedesDocumentType: { id: "supersedes-document-type", code: "E_UNSUPPORTED" },
-  scopeList: { id: "scope-list", code: "W_FORM" },
 } as const satisfies RuleGroup;

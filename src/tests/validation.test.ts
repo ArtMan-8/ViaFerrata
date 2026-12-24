@@ -204,7 +204,7 @@ void test("BOM and CRLF accepted without rewriting", async (t) => {
 
 void test("a scalar containing << is not a merge key; standard string tags remain valid YAML", async (t) => {
   const root = await project(t);
-  await edit(root, specPath, (s) => s.replace('"src/export.js"', '"<<"'));
+  await edit(root, specPath, (s) => s.replace("status: draft", 'status: draft\nexample: "<<"'));
   await edit(root, intentPath, (s) => s.replace("status: draft", "status: !!str draft"));
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
@@ -273,13 +273,6 @@ const mutations: [string, string, (source: string) => string, string, number][] 
     "flow addresses",
     intentPath,
     (s) => s.replace("status: draft", "status: draft\norigin: [change-000042/spec]"),
-    "W_FORM",
-    0,
-  ],
-  [
-    "bad scope type",
-    specPath,
-    (s) => s.replace('scope:\n  - "src/export.js"', "scope: src/export.js"),
     "W_FORM",
     0,
   ],
@@ -501,14 +494,14 @@ void test("form warnings preserve distinct rule IDs and apply only to working do
   assert.equal((await errors()).length, 0);
 });
 
-void test("scope and reference lists have distinct rules and archive policies", async (t) => {
+void test("archive skips unknown metadata fields but still validates reference lists", async (t) => {
   const root = await project(t);
   await edit(root, specPath, (s) =>
-    s.replace('scope:\n  - "src/export.js"', "scope: bad\norigin: bad"),
+    s.replace("status: draft", "status: draft\nextra: value\norigin: bad"),
   );
   const working = run(["validate"], root);
   assert.equal(working.status, 1, working.text);
-  assert.match(working.stderr, /W_FORM: \[scope-list\] scope/);
+  assert.match(working.stderr, /W_FORM: \[known-metadata-fields\].*extra/);
   assert.match(working.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] origin/);
 
   await edit(root, planPath, (s) => s.replace("execution: not_started", "execution: cancelled"));
@@ -517,7 +510,7 @@ void test("scope and reference lists have distinct rules and archive policies", 
   await fs.rename(path.join(root, path.dirname(specPath)), path.join(archive, "change-000042"));
   const archived = run(["validate"], root);
   assert.equal(archived.status, 1, archived.text);
-  assert.doesNotMatch(archived.stderr, /\[scope-list\]/);
+  assert.doesNotMatch(archived.stderr, /\[known-metadata-fields\]/);
   assert.match(archived.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] origin/);
 });
 

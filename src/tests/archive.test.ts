@@ -517,13 +517,17 @@ ${permit ? "При прерывании вернуть известный Intent
       "## Change Boundaries\nЭкспорт пары.\n\n" +
         delta(operation) +
         "\n\n## Definition of Done\n\n```yaml\ncompletion_checks: [test]\n```",
-      `status: approved
-scope:
+      "status: approved\n",
+    ),
+  );
+  await write(
+    root,
+    local + "/scope.yaml",
+    `scope:
 ${permit ? "  - " + archive + "/intent.md\n" : ""}  - ${requirements}
   - export.cjs
   - test.cjs
 `,
-    ),
   );
   await write(
     root,
