@@ -2,7 +2,10 @@
 id: "change-000026/spec"
 status: approved
 created: "2026-12-16"
-updated: "2026-12-16"
+updated: "2026-12-25"
+srs:
+  - srs-000002
+  - srs-000003
 scope:
   - instructions/implementation.md
   - instructions/sync-and-archive.md

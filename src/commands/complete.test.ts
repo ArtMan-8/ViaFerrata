@@ -404,20 +404,22 @@ void test("complete evaluates the working change, preserves rejected plans and s
 
   await write(root, dir + "plan.md", plan);
   await edit(root, dir + "spec.md", (s) =>
-    s.replace(
-      "## Requirements",
-      [
+    s
+      .replace("status:", "srs:\n  - srs-000007\nstatus:")
+      .replace(
         "## Requirements",
-        "",
-        "### R-1: Дополнительная выборка",
-        "",
-        "```yaml",
-        "operation: add",
-        "changes: srs-000007/R-2",
-        "after: Поддерживается выборка по дате.",
-        "```",
-      ].join("\n"),
-    ),
+        [
+          "## Requirements",
+          "",
+          "### R-1: Дополнительная выборка",
+          "",
+          "```yaml",
+          "operation: add",
+          "changes: srs-000007/R-2",
+          "after: Поддерживается выборка по дате.",
+          "```",
+        ].join("\n"),
+      ),
   );
   await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();

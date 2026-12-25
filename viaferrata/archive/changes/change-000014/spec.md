@@ -2,7 +2,9 @@
 id: "change-000014/spec"
 status: approved
 created: "2026-11-26"
-updated: "2026-11-26"
+updated: "2026-12-25"
+srs:
+  - srs-000003
 scope:
   - "docs/quickstart.md"
   - "instructions/sync-and-archive.md"

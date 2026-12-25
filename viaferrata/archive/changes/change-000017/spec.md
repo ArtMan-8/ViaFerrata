@@ -2,7 +2,9 @@
 id: "change-000017/spec"
 status: approved
 created: "2026-12-13"
-updated: "2026-12-13"
+updated: "2026-12-25"
+srs:
+  - srs-000003
 scope:
   - "instructions/artifact-review.md"
   - "instructions/sync-and-archive.md"

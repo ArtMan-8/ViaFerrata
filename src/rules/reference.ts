@@ -5,6 +5,7 @@ export const referenceRules = {
   referenceListStyle: { id: "reference-list-style", code: "W_FORM" },
   referenceAddress: { id: "reference-address", code: "E_REFERENCE_SYNTAX" },
   referenceType: { id: "reference-type", code: "E_FIELD" },
+  srsDeltaCoverage: { id: "srs-delta-coverage", code: "W_FORM" },
   relationType: { id: "relation-type", code: "E_FIELD" },
   relationSelf: { id: "relation-self", code: "E_FIELD" },
   relationCycle: { id: "relation-cycle", code: "E_FIELD" },

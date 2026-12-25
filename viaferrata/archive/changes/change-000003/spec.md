@@ -2,7 +2,11 @@
 id: change-000003/spec
 status: approved
 created: "2026-11-13"
-updated: "2026-11-14"
+updated: "2026-12-25"
+srs:
+  - srs-000001
+  - srs-000002
+  - srs-000003
 scope:
   - ".vscode/**"
   - "bin/**"

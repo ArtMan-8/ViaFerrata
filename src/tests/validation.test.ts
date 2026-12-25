@@ -582,6 +582,66 @@ void test("ADR diagnostics identify the missing Confirmation subsection", async 
   );
 });
 
+void test("srs requires a Spec and a list of existing whole SRS documents", async (t) => {
+  const root = await project(t);
+  const original = await fs.readFile(path.join(root, specPath), "utf8");
+  for (const profile of ["lite", "strict"]) {
+    await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
+    const config = await loadConfig(root);
+    for (const [value, rule, code] of [
+      [" []", "reference-list", "E_REFERENCE_SYNTAX"],
+      [" [srs-000007]", "reference-list-style", "W_FORM"],
+      ["\n  - srs-0", "reference-address", "E_REFERENCE_SYNTAX"],
+      ["\n  - srs-000007/R-1", "reference-type", "E_FIELD"],
+      ["\n  - change-000042", "reference-type", "E_FIELD"],
+      ["\n  - srs-000008", "reference-target", "E_REFERENCE_TARGET"],
+    ] as const) {
+      await write(root, specPath, original.replace("status:", "srs:" + value + "\nstatus:"));
+      const result = await validateProject(config);
+      const issue = result.diagnostics.find((d) => d.ruleId === rule && d.file === specPath);
+      assert.equal(issue?.code, code, value);
+      assert.equal(issue?.line, value.startsWith("\n") ? 4 : 3);
+      if (rule === "reference-type") {
+        const target = value.trim().slice(2);
+        assert(!result.incoming.get(target)?.some((e) => e.kind === "srs"));
+      }
+    }
+  }
+  await write(root, specPath, original);
+  await edit(root, intentPath, (s) => s.replace("status:", "srs:\n  - srs-000007\nstatus:"));
+  const result = await validateProject(await loadConfig(root));
+  assert(
+    result.diagnostics.some(
+      (d) => d.ruleId === "relation-type" && d.code === "E_FIELD" && d.file === intentPath,
+    ),
+  );
+  assert(!result.incoming.has("srs-000007"));
+});
+
+void test("indexing origin, research and adr preserves existing self-reference rules", async (t) => {
+  const root = await project(t);
+  await edit(root, specPath, (s) =>
+    s.replace("status:", "origin:\n  - change-000042/spec\nstatus:"),
+  );
+  for (const kind of ["research", "adr"]) {
+    const id = kind + "-000001";
+    await write(
+      root,
+      `viaferrata/${kind}/test.md`,
+      `---\nid: ${id}\nstatus: draft\ncreated: "2026-11-21"\nupdated: "2026-11-21"\n${kind}:\n  - ${id}\n---\n# CSV\n`,
+    );
+  }
+  const result = await validateProject(await loadConfig(root));
+  assert(!result.diagnostics.some((d) => d.severity === "error"));
+  for (const [target, kind] of [
+    ["change-000042/spec", "origin"],
+    ["research-000001", "research"],
+    ["adr-000001", "adr"],
+  ] as const) {
+    assert.deepEqual(result.incoming.get(target), [{ source: target, kind }]);
+  }
+});
+
 void test("scenario coverage follows typed incoming edges from the same change", async (t) => {
   const root = await project(t);
   const base = "change-000042/";
@@ -612,7 +672,12 @@ void test("scenario coverage follows typed incoming edges from the same change",
   await edit(root, specPath, (s) =>
     s.replace("  - [" + requirement + "]", "  - Пример [" + requirement + "]"),
   );
-  assert((await validate()).diagnostics.some((d) => d.code === "E_PLAN_COVERAGE"));
+  await edit(root, planPath, (s) =>
+    s.replace("status:", "origin:\n  - " + requirement + "\nstatus:"),
+  );
+  const uncovered = await validate();
+  assert(uncovered.incoming.get(requirement)?.some((edge) => edge.kind === "origin"));
+  assert(uncovered.diagnostics.some((d) => d.code === "E_PLAN_COVERAGE"));
   await edit(root, specPath, (s) =>
     s.replace("Пример [" + requirement + "]", "[" + base + "plan/P-1]"),
   );

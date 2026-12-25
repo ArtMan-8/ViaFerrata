@@ -15,7 +15,9 @@ scope:
   - "viaferrata/ideas/*"
   - "README.md"
 created: "2026-11-17"
-updated: "2026-11-21"
+updated: "2026-12-25"
+srs:
+  - srs-000003
 ---
 
 # SRS функциональных областей и архивирование изменений

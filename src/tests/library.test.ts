@@ -20,6 +20,19 @@ void test("all six generated forms retain their structure and links after fillin
   assert.equal(draft.documents.length, 6);
   assert.deepEqual(new Set(draft.diagnostics.map((d) => d.code)), new Set(["E_DRAFT_PLACEHOLDER"]));
   for (const { file, raw } of draft.documents) {
+    if (file.endsWith("/spec.md")) {
+      assert.match(raw, /^# srs:\n#   - srs-\d{6}$/m);
+    } else {
+      assert.doesNotMatch(raw, /^# srs:/m);
+    }
+    if (file.includes("/specs/")) {
+      assert.doesNotMatch(raw, /origin/);
+      for (const field of ["research", "adr", "supersedes"]) {
+        assert(raw.includes("# " + field + ":"));
+      }
+    } else {
+      assert(raw.includes("# origin:"));
+    }
     assert(
       draft.diagnostics.some((d) => d.file === file),
       file,

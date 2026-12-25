@@ -50,6 +50,7 @@ export const coreRules = [
   referenceRules.referenceListStyle,
   referenceRules.referenceAddress,
   referenceRules.referenceType,
+  referenceRules.srsDeltaCoverage,
   referenceRules.relationType,
   referenceRules.relationSelf,
   referenceRules.relationCycle,

@@ -310,7 +310,9 @@ void test(
           "before: CSV содержит колонки id,name и строку заголовка даже при отсутствии записей.",
           "```",
         ].join("\n");
-        await edit(projectRoot, bundle + "spec.md", (s) => s.replace("## Requirements", removal));
+        await edit(projectRoot, bundle + "spec.md", (s) =>
+          s.replace("status:", "srs:\n  - srs-000007\nstatus:").replace("## Requirements", removal),
+        );
       }
       await write(projectRoot, local + "scope.yaml", "scope: [src/export.js]\n");
       command(movedExecutable, ["scope", id, "--record"], projectRoot);

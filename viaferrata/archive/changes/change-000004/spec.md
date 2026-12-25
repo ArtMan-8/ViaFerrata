@@ -2,7 +2,9 @@
 id: change-000004/spec
 status: approved
 created: "2026-11-14"
-updated: "2026-11-15"
+updated: "2026-12-25"
+srs:
+  - srs-000003
 scope:
   - "docs/cli-skills-agents.md"
   - "docs/GLOSSARY.md"

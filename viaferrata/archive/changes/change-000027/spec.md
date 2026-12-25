@@ -2,7 +2,10 @@
 id: "change-000027/spec"
 status: approved
 created: "2026-12-16"
-updated: "2026-12-16"
+updated: "2026-12-25"
+srs:
+  - srs-000001
+  - srs-000002
 scope:
   - docs/GLOSSARY.md
   - docs/quickstart.md

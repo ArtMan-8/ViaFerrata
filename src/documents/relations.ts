@@ -1,6 +1,7 @@
 import type { Diagnostic } from "../diagnostics.ts";
 import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
+import { validReferenceType } from "./references.ts";
 import { addressIdentity } from "./schema.ts";
 import type { AddressIdentity, ParsedDocument, Reference } from "./types.ts";
 
@@ -94,15 +95,25 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
       continue;
     }
 
-    const id = doc.metadata.identity.id;
+    const { id, type } = doc.metadata.identity;
     const collector = new SourceDiagnostics(doc);
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
-      if (!ref.key || (ref.key !== "supersedes" && ref.owner === undefined)) {
+      if (
+        !ref.key ||
+        (ref.key === "origin" && type === "srs") ||
+        (ref.key === "srs" && type !== "spec")
+      ) {
+        continue;
+      }
+
+      // Only supersedes and element-level relations forbid self-references.
+      const metadataLink = ["origin", "research", "adr", "srs"].includes(ref.key);
+      if (!metadataLink && ref.key !== "supersedes" && !ref.owner) {
         continue;
       }
 
       const source = ref.owner ? id + "/" + ref.owner : id;
-      if (ref.value === source) {
+      if (!metadataLink && ref.value === source) {
         collector.add(
           referenceRules.relationSelf,
           `${source}: самоссылка ${ref.key} → ${ref.value}.`,
@@ -127,10 +138,7 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
         continue;
       }
 
-      if (
-        ref.key === "supersedes" &&
-        (target.type !== doc.metadata.identity.type || target.local)
-      ) {
+      if (!validReferenceType(ref.key, type, target)) {
         continue;
       }
 

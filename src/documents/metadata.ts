@@ -23,6 +23,7 @@ const fieldNames = new Set([
   "created",
   "updated",
   "origin",
+  "srs",
   "research",
   "adr",
   "supersedes",
@@ -172,6 +173,12 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
         metadataRules.derivedIdentityFields,
         `${key} запрещён; тип и change определяются из id.`,
       );
+    } else if (key === "origin" && type === "srs") {
+      field(
+        key,
+        metadataRules.knownMetadataFields,
+        "Поле origin исключено из SRS. Перед удалением сверьте источники с дельтами и укажите подтверждённые ID в поле srs исходных Spec.",
+      );
     } else if (!fieldNames.has(key)) {
       field(
         key,
@@ -230,7 +237,7 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
     }
   }
 
-  for (const key of ["origin", "research", "adr", "supersedes"]) {
+  for (const key of ["origin", "srs", "research", "adr", "supersedes"]) {
     if (!(key in front.value.fields)) {
       continue;
     }
@@ -239,8 +246,17 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
       field(key, metadataRules.supersedesDocumentType, `supersedes для ${type} не поддерживается.`);
     }
 
-    const node = nodeFor(key);
     const values = front.value.fields[key];
+    if (key === "srs" && type !== "spec") {
+      const targets = nonemptyStrings(values) ? " → " + values.join(", ") : "";
+      field(
+        key,
+        referenceRules.relationType,
+        `${front.value.identity.id}${targets}: srs допустимо только в Spec.`,
+      );
+    }
+
+    const node = nodeFor(key);
     if (!isSeq(node) || !nonemptyStrings(values)) {
       field(
         key,

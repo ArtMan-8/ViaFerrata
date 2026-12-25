@@ -3,7 +3,31 @@ import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
 import { requiredChangeTypes } from "./schema.ts";
 import { addressIdentity } from "./schema.ts";
-import type { ParsedDocument, DocumentIndex, RequirementDelta } from "./types.ts";
+import type {
+  AddressIdentity,
+  DocumentType,
+  ParsedDocument,
+  DocumentIndex,
+  RequirementDelta,
+} from "./types.ts";
+
+export function validReferenceType(
+  key: string | undefined,
+  source: DocumentType,
+  target: AddressIdentity,
+) {
+  switch (key) {
+    case "research":
+    case "adr":
+      return target.type === key && !target.local;
+    case "srs":
+      return target.type === "srs" && !target.local;
+    case "supersedes":
+      return target.type === source && !target.local;
+    default:
+      return true;
+  }
+}
 
 export function validateReferences(
   documents: readonly ParsedDocument[],
@@ -24,6 +48,27 @@ export function validateReferences(
       ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.execution
       : undefined;
     const historical = doc.archived || execution === "completed" || execution === "cancelled";
+    const futureSrs = new Set<string>();
+    if (doc.metadata.identity.type === "spec") {
+      const listed = new Set(
+        doc.metadata.references.filter((ref) => ref.key === "srs").map((ref) => ref.value),
+      );
+      for (const delta of doc.body?.deltas ?? []) {
+        const id = delta.target.split("/")[0];
+        if (delta.operation === "add") {
+          futureSrs.add(id);
+        }
+
+        if (!doc.archived && !listed.has(id)) {
+          collector.add(
+            referenceRules.srsDeltaCoverage,
+            `В заголовке Spec пропущена цель дельты ${delta.local}. Добавьте ${id} в список srs.`,
+            delta.offset,
+          );
+          listed.add(id);
+        }
+      }
+    }
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
       const target = addressIdentity(ref.value);
       if (!target) {
@@ -36,15 +81,12 @@ export function validateReferences(
         continue;
       }
 
-      if (
-        (ref.key === "research" && (target.type !== "research" || target.local)) ||
-        (ref.key === "adr" && (target.type !== "adr" || target.local)) ||
-        (ref.key === "supersedes" &&
-          (target.type !== doc.metadata.identity.type || target.local || target.bundle))
-      ) {
+      if (!validReferenceType(ref.key, doc.metadata.identity.type, target)) {
         collector.add(
           referenceRules.referenceType,
-          `${ref.key}: неверный тип адресата ${ref.value}; исправьте связь.`,
+          ref.key === "srs"
+            ? `${doc.metadata.identity.id} → ${ref.value}: srs требует ID целой SRS.`
+            : `${ref.key}: неверный тип адресата ${ref.value}; исправьте связь.`,
           ref.offset,
         );
       }
@@ -55,6 +97,10 @@ export function validateReferences(
         ? requiredChangeTypes.every((t) => bundle?.has(t))
         : document && (!target.local || document.body?.locals.has(target.local));
       const purpose = ref.key ?? "содержательная ссылка";
+      if (!exists && ref.key === "srs" && futureSrs.has(ref.value)) {
+        continue;
+      }
+
       const delta =
         purpose === "Changes"
           ? doc.body?.deltas?.find(

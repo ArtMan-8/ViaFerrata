@@ -2,7 +2,11 @@
 id: "change-000032/spec"
 status: approved
 created: "2026-12-24"
-updated: "2026-12-24"
+updated: "2026-12-25"
+srs:
+  - srs-000001
+  - srs-000002
+  - srs-000003
 ---
 
 # Локальное хранение масок scope
