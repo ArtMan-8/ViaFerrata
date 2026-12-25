@@ -48,6 +48,8 @@ export const coreRules = [
   deltaRules.deltaConflict,
   referenceRules.referenceList,
   referenceRules.referenceListStyle,
+  referenceRules.externalUrl,
+  referenceRules.duplicateExternalUrl,
   referenceRules.referenceAddress,
   referenceRules.referenceType,
   referenceRules.srsDeltaCoverage,

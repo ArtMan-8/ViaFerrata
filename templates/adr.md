@@ -4,9 +4,6 @@ status: draft
 created: "{{date}}"
 updated: "{{date}}"
 # guidance: раскомментируйте нужные связи и подставьте существующие адреса.
-# optional: origin — комплект, документ или элемент, из которого выведено содержание.
-# origin:
-#   - change-000001/intent
 # optional: research — исследования, прямо повлиявшие на документ.
 # research:
 #   - research-000001

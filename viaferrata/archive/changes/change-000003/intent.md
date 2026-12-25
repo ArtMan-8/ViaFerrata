@@ -3,8 +3,6 @@ id: change-000003/intent
 status: approved
 created: "2026-11-13"
 updated: "2026-11-14"
-origin:
-  - change-000002/intent
 ---
 
 # Полное причёсывание кода и подключение инженерных проверок

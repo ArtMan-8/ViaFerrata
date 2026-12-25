@@ -44,7 +44,7 @@ function relevantFiles(project: ValidationResult, change: string) {
 
     files.add(doc.file);
     for (const ref of [...(doc.metadata?.references ?? []), ...(doc.body?.references ?? [])]) {
-      if (ref.key === "origin" || ref.key === "supersedes") {
+      if (ref.key === "issue" || ref.key === "supersedes") {
         continue;
       }
 

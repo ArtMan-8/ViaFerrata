@@ -70,6 +70,10 @@ export function validateReferences(
       }
     }
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
+      if (ref.key === "issue") {
+        continue;
+      }
+
       const target = addressIdentity(ref.value);
       if (!target) {
         collector.add(
@@ -142,7 +146,7 @@ export function validateReferences(
 
       const archivedTarget =
         document?.archived || (bundle && [...bundle.values()].some((item) => item.archived));
-      if (exists && !historical && archivedTarget && !["origin", "supersedes"].includes(purpose)) {
+      if (exists && !historical && archivedTarget && purpose !== "supersedes") {
         collector.add(
           referenceRules.activeReferenceTarget,
           `${doc.metadata.identity.id} → ${ref.value} (${purpose}): текущая зависимость от архивного документа.`,

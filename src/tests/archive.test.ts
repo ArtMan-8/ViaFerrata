@@ -228,7 +228,7 @@ void test("cancelled changes do not provide accepted removal evidence; no-SRS co
   assert(!(await check(root)).diagnostics.some((d) => d.code === "W_SYNC_PENDING"));
 });
 
-void test("current archive references warn with purpose; origin and same-type supersedes do not", async (t) => {
+void test("current archive references warn with purpose; same-type supersedes does not", async (t) => {
   const root = await project(t, false);
   await write(
     root,
@@ -241,7 +241,7 @@ void test("current archive references warn with purpose; origin and same-type su
     document(
       "srs-000002",
       srs + "\n## Scenarios\n\n### S-1: Экспорт\n\n- Covers:\n  - [srs-000001/R-2]\n",
-      "status: approved\norigin:\n  - srs-000001\nsupersedes:\n  - srs-000001\n",
+      "status: approved\nsupersedes:\n  - srs-000001\n",
     ),
   );
   const result = await check(root);
@@ -400,37 +400,118 @@ const requirements = "viaferrata/specs/export.md";
 const plan = work + "/plan.md";
 const spec = work + "/spec.md";
 
-void test("legacy SRS origin is checked but not indexed, including in the archive", async (t) => {
+void test("unknown metadata fields do not create links in any document type", async (t) => {
   for (const archived of [false, true]) {
     const root = await project(t, false);
-    const file = archived ? "viaferrata/archive/specs/old.md" : requirements;
-    await write(root, "viaferrata/specs/source.md", document("srs-000002", srs));
-    for (const id of ["srs-000002", "srs-000003"]) {
+    const location = archived ? archive : work;
+    await bundle(root, location, "completed", "## Requirements\nЭкспорт.");
+    const prefix = archived ? "viaferrata/archive" : "viaferrata";
+    for (const [dir, id] of [
+      ["specs", "srs-000001"],
+      ["research", "research-000001"],
+      ["adr", "adr-000001"],
+    ]) {
       await write(
         root,
-        file,
-        document(
-          "srs-000001",
-          srs,
-          `status: ${archived ? "superseded" : "approved"}\norigin:\n  - ${id}\n`,
-        ),
+        `${prefix}/${dir}/export.md`,
+        document(id, "Экспорт.", "status: cancelled\n"),
       );
+    }
+
+    const { documents } = await check(root);
+    assert.equal(documents.length, 6);
+    for (const value of ["value", "[]", "[srs-999999]"]) {
+      for (const doc of documents) {
+        await write(root, doc.file, doc.raw.replace("status:", `extra: ${value}\nstatus:`));
+      }
       const before = await snapshot(root);
       const result = await check(root);
-      assert.equal(exitCode(result.diagnostics), id === "srs-000002" ? 0 : 1);
-      const warning = result.diagnostics.find((d) => d.ruleId === "known-metadata-fields");
-      assert.equal(warning?.code, archived ? undefined : "W_FORM");
-      if (!archived) {
-        assert.match(warning!.message, /origin.*srs/);
+      assert.equal(exitCode(result.diagnostics), 0);
+      assert(!result.incoming.has("srs-999999"));
+      for (const doc of result.documents) {
+        const warnings = result.diagnostics.filter(
+          (d) => d.file === doc.file && d.ruleId === "known-metadata-fields",
+        );
+        assert.equal(warnings.length, archived ? 0 : 1);
+        if (!archived) {
+          assert.equal(warnings[0].code, "W_FORM");
+          assert.match(warnings[0].message, /\bextra\b/);
+        }
+        assert.deepEqual(doc.metadata?.references, []);
       }
-      assert.equal(
-        result.diagnostics.some((d) => d.code === "E_REFERENCE_TARGET"),
-        id === "srs-000003",
-      );
-      assert(!result.incoming.has(id));
       assert.deepEqual(await snapshot(root), before);
     }
   }
+});
+
+void test("issue indexes exact URL strings once per Intent across archiving", async (t) => {
+  const root = await project(t);
+  const url = "https://tracker.example.org:443/t/42?filter=a@b#note";
+  const distinct = [
+    url,
+    url.replace("tracker", "TRACKER"),
+    url.replace(":443", ""),
+    url.replace("filter=a", "filter=b"),
+    url.replace("#note", "#details"),
+  ];
+  const context = "https://tracker.example.org/t/43";
+  await bundle(root, work, "completed", "## Requirements\nЭкспорт.");
+  const list = (urls: string[]) => "issue:\n" + urls.map((link) => "  - " + link + "\n").join("");
+  await edit(root, work + "/intent.md", (s) =>
+    s.replace("status:", list([url, url, url, ...distinct.slice(1)]) + "status:"),
+  );
+  await edit(root, "viaferrata/changes/change-000042/intent.md", (s) =>
+    s
+      .replace("status:", list([url]) + "status:")
+      .replace("## Context", `## Context\n\n[Справка](${context})`),
+  );
+  for (const archived of [false, true]) {
+    if (archived) {
+      await fs.mkdir(path.dirname(path.join(root, archive)), { recursive: true });
+      await fs.rename(path.join(root, work), path.join(root, archive));
+    }
+    const before = await snapshot(root);
+    const result = await check(root);
+    assert.equal(exitCode(result.diagnostics), 0);
+    const duplicates = result.diagnostics.filter((d) => d.ruleId === "duplicate-external-url");
+    assert.deepEqual(
+      duplicates.map((d) => [d.code, d.line, d.column]),
+      archived
+        ? []
+        : [
+            ["W_FORM", 5, 5],
+            ["W_FORM", 6, 5],
+          ],
+    );
+    assert(!result.incoming.has(context));
+    const links = [...result.incoming].flatMap(([target, edges]) =>
+      edges.filter((e) => e.kind === "issue").map((e) => [e.source, target]),
+    );
+    assert.equal(links.length, distinct.length + 1);
+    assert.deepEqual(
+      new Set(links),
+      new Set([
+        ...distinct.map((link) => [change + "/intent", link]),
+        ["change-000042/intent", url],
+      ]),
+    );
+    assert.deepEqual(await snapshot(root), before);
+  }
+});
+
+void test("duplicate Intent files keep one issue edge and still fail ID validation", async (t) => {
+  const root = await project(t, false);
+  const url = "https://tracker.invalid/t/42";
+  const intent = document(
+    change + "/intent",
+    "## Goal\nЭкспорт.",
+    "status: approved\nissue:\n  - " + url + "\n",
+  );
+  await write(root, work + "/intent.md", intent);
+  await write(root, archive + "/intent.md", intent);
+  const result = await check(root);
+  assert(result.diagnostics.some((d) => d.ruleId === "unique-document-id"));
+  assert.deepEqual(result.incoming.get(url), [{ source: change + "/intent", kind: "issue" }]);
 });
 
 void test("metadata links survive archiving without changing current or requirement edges", async (t) => {
@@ -457,8 +538,6 @@ void test("metadata links survive archiving without changing current or requirem
         "  - srs-000001",
         "  - srs-000002",
         "  - srs-000003",
-        "origin:",
-        "  - srs-000001/R-2",
         "adr:",
         "  - adr-000001",
         "research:",
@@ -483,12 +562,12 @@ void test("metadata links survive archiving without changing current or requirem
       ["srs-000001", "srs"],
       ["srs-000002", "srs"],
       ["srs-000003", "srs"],
-      ["srs-000001/R-2", "origin"],
       ["adr-000001", "adr"],
       ["research-000001", "research"],
     ] as const) {
       assert.deepEqual(result.incoming.get(target), [{ source: change + "/spec", kind }]);
     }
+    assert(!result.incoming.has("srs-000001/R-2"));
     assert.deepEqual(result.incoming.get("srs-000003/R-1"), [
       { source: change + "/spec/R-1", kind: "Changes" },
     ]);

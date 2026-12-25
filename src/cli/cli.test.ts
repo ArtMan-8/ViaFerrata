@@ -21,10 +21,9 @@ import { argumentsFor } from "./arguments.ts";
 void test("help/version and usage work without a project", async (t) => {
   const root = await temporary(t);
   assert.equal(run([], root).status, 0);
-  assert.match(
-    run(["--help"], root).text,
-    /vf.*validate[\s\S]*vf scope change-NNNNNN --recover <commit>/,
-  );
+  const help = run(["--help"], root).text;
+  assert.match(help, /внутренних адресатов.*URL в issue.*без обращения к трекеру/);
+  assert.match(help, /vf.*validate[\s\S]*vf scope change-NNNNNN --recover <commit>/);
   assert.equal(run(["--version"], root).stdout.trim(), await packageVersion());
   const missingMode = run(["scope", "change-000042"], root);
   assert.equal(missingMode.status, 2);

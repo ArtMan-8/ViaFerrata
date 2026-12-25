@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import { Socket } from "node:net";
 import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../config.ts";
-import { edit, project, run, write } from "../tests/helpers.ts";
+import { edit, project, run, runMocked, write } from "../tests/helpers.ts";
 import { completeChange } from "./complete.ts";
 
 void test("complete evaluates the working change, preserves rejected plans and supports retries", async (t) => {
@@ -143,6 +144,40 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, results, report);
   const intentPath = dir + "intent.md";
   const intent = await fs.readFile(path.join(root, intentPath), "utf8");
+
+  await t.test("validate and complete check issue offline and tolerate repeats", async (sub) => {
+    sub.after(async () => {
+      await write(root, intentPath, intent);
+      await write(root, dir + "plan.md", plan);
+    });
+    const offline = () => assert.fail("unexpected network request");
+    const fetch = sub.mock.method(globalThis, "fetch", offline);
+    const connect = sub.mock.method(Socket.prototype, "connect", offline);
+    await write(root, intentPath, intent.replace("status:", "issue:\n  - PROJ-123\nstatus:"));
+    const rejected = await runMocked(sub, ["complete", change], root);
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /E_REFERENCE_SYNTAX: \[external-url\]/);
+    assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
+
+    const issue = "  - https://tracker.invalid/123\n";
+    await write(
+      root,
+      intentPath,
+      intent.replace("status:", "issue:\n" + issue.repeat(2) + "status:"),
+    );
+    for (const args of [["validate"], ["complete", change]]) {
+      const { status, stderr } = await runMocked(sub, args, root);
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /W_FORM: \[duplicate-external-url\]/);
+    }
+    assert.equal(
+      await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
+      plan.replace("'in_progress'", "completed"),
+    );
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(connect.mock.callCount(), 0);
+  });
+
   const second = intent + "\n### AC-2: Порядок колонок\n\n";
   const example = "\n```md\n- Verification: пример\n```\n";
   for (const details of ["", "- Verification: один\n- Verification: два\n"]) {

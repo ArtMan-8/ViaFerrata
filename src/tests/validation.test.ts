@@ -271,8 +271,8 @@ const mutations: [string, string, (source: string) => string, string, number][] 
   ],
   [
     "flow addresses",
-    intentPath,
-    (s) => s.replace("status: draft", "status: draft\norigin: [change-000042/spec]"),
+    specPath,
+    (s) => s.replace("status: draft", "status: draft\nsrs: [srs-000007]"),
     "W_FORM",
     0,
   ],
@@ -342,7 +342,7 @@ void test("completed plans preserve typed document references", async (t) => {
   await edit(root, intentPath, (s) =>
     s.replace(
       "status: draft",
-      "status: draft\nresearch:\n  - research-000001\nadr:\n  - adr-000001\norigin:\n  - change-000042",
+      "status: draft\nresearch:\n  - research-000001\nadr:\n  - adr-000001",
     ),
   );
   await edit(root, planPath, (s) => s.replace("not_started", "completed"));
@@ -497,12 +497,12 @@ void test("form warnings preserve distinct rule IDs and apply only to working do
 void test("archive skips unknown metadata fields but still validates reference lists", async (t) => {
   const root = await project(t);
   await edit(root, specPath, (s) =>
-    s.replace("status: draft", "status: draft\nextra: value\norigin: bad"),
+    s.replace("status: draft", "status: draft\nextra: value\nsrs: bad"),
   );
   const working = run(["validate"], root);
   assert.equal(working.status, 1, working.text);
   assert.match(working.stderr, /W_FORM: \[known-metadata-fields\].*extra/);
-  assert.match(working.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] origin/);
+  assert.match(working.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] srs/);
 
   await edit(root, planPath, (s) => s.replace("execution: not_started", "execution: cancelled"));
   const archive = path.join(root, "viaferrata/archive/changes");
@@ -511,7 +511,7 @@ void test("archive skips unknown metadata fields but still validates reference l
   const archived = run(["validate"], root);
   assert.equal(archived.status, 1, archived.text);
   assert.doesNotMatch(archived.stderr, /\[known-metadata-fields\]/);
-  assert.match(archived.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] origin/);
+  assert.match(archived.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] srs/);
 });
 
 void test("wave diagnostics identify each independent violation", async (t) => {
@@ -582,6 +582,104 @@ void test("ADR diagnostics identify the missing Confirmation subsection", async 
   );
 });
 
+void test("invalid YAML diagnostics do not quote issue URLs", async (t) => {
+  const root = await project(t);
+  const original = await fs.readFile(path.join(root, intentPath), "utf8");
+  const url = "https://tracker.invalid/t/42";
+  for (const fields of ["issue: [" + url, "issue:\n  - " + url + "\nissue: []"]) {
+    await write(root, intentPath, original.replace("\n---\n", "\n" + fields + "\n---\n"));
+    const report = await runMocked(t, ["validate"], root);
+    assert.equal(report.status, 1);
+    assert.match(report.stderr, /intent\.md:\d+:\d+ E_YAML: \[valid-yaml\]/);
+    assert(!report.stderr.includes(url));
+  }
+});
+
+void test("issue checks URL syntax and list shape in both profiles and locations", async (t) => {
+  const root = await project(t);
+  const original = await fs.readFile(path.join(root, intentPath), "utf8");
+  await edit(
+    root,
+    "viaferrata/specs/export.md",
+    (s) => s + "\n## System Overview\nCSV.\n\n## Verification\nСверить заголовок.\n",
+  );
+  const url = "http://jira/browse/PROJ-123";
+  const invalid = [
+    "PROJ-123",
+    "srs-000007",
+    "/issues/42",
+    "ftp://tracker/42",
+    "https:tracker",
+    "https:///tracker",
+    "https://?x",
+    "https://tracker:99999",
+    "https://tracker/a b",
+    "https://tracker/\t42",
+    "https://tracker/\\42",
+    "https://user:pass@tracker/42",
+    "https://@tracker",
+    "http://tracker/\u0080",
+  ];
+  await edit(root, planPath, (s) => s.replace("not_started", "completed"));
+  for (const archived of [false, true]) {
+    const dir = "viaferrata/archive/changes/change-000042";
+    if (archived) {
+      await fs.mkdir(path.dirname(path.join(root, dir)), { recursive: true });
+      await fs.rename(path.join(root, path.dirname(intentPath)), path.join(root, dir));
+    }
+    const file = archived ? dir + "/intent.md" : intentPath;
+    const setIssue = (value: string) =>
+      write(root, file, original.replace("status:", "issue:" + value + "\nstatus:"));
+    for (const profile of ["lite", "strict"]) {
+      await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
+      const config = await loadConfig(root);
+      for (const value of [" " + url, " []", ' [""]', ` ["${url}", 42]`]) {
+        await setIssue(value);
+        const result = await validateProject(config);
+        assert.deepEqual(
+          result.diagnostics.map((d) => [d.ruleId, d.code]),
+          [["reference-list", "E_REFERENCE_SYNTAX"]],
+        );
+        assert(!result.incoming.has(url));
+      }
+      await setIssue(` ["${url}"]`);
+      const flow = await validateProject(config);
+      assert.deepEqual(
+        flow.diagnostics.map((d) => d.ruleId),
+        archived ? [] : ["reference-list-style"],
+      );
+      assert.equal(flow.incoming.get(url)?.length, 1);
+      await setIssue([url, ...invalid].map((item) => "\n  - " + JSON.stringify(item)).join(""));
+      const mixed = await validateProject(config);
+      assert.equal(mixed.incoming.get(url)?.length, 1);
+      assert.equal(mixed.diagnostics.length, invalid.length);
+      for (const [i, value] of invalid.entries()) {
+        const d = mixed.diagnostics[i];
+        assert.deepEqual(
+          [d.ruleId, d.code, d.file, d.line, d.column],
+          ["external-url", "E_REFERENCE_SYNTAX", file, i + 5, 5],
+        );
+        assert(!d.message.includes(value));
+        assert(!mixed.incoming.has(value));
+      }
+      const report = await runMocked(t, ["validate"], root);
+      assert.equal(report.status, 1);
+      assert.doesNotMatch(report.stderr, /user:pass|PROJ-123|tracker/);
+    }
+    await setIssue("\n  - " + url);
+    const wrong = archived ? dir + "/spec.md" : specPath;
+    const spec = await fs.readFile(path.join(root, wrong), "utf8");
+    await write(root, wrong, spec.replace("status:", "issue:\n  - " + url + "\nstatus:"));
+    const result = await validateProject(await loadConfig(root));
+    assert.deepEqual(
+      result.diagnostics.map((d) => [d.file, d.ruleId, d.code]),
+      [[wrong, "relation-type", "E_FIELD"]],
+    );
+    assert.deepEqual(result.incoming.get(url), [{ source: "change-000042/intent", kind: "issue" }]);
+    await write(root, wrong, spec);
+  }
+});
+
 void test("srs requires a Spec and a list of existing whole SRS documents", async (t) => {
   const root = await project(t);
   const original = await fs.readFile(path.join(root, specPath), "utf8");
@@ -618,11 +716,8 @@ void test("srs requires a Spec and a list of existing whole SRS documents", asyn
   assert(!result.incoming.has("srs-000007"));
 });
 
-void test("indexing origin, research and adr preserves existing self-reference rules", async (t) => {
+void test("indexing research and adr preserves existing self-reference rules", async (t) => {
   const root = await project(t);
-  await edit(root, specPath, (s) =>
-    s.replace("status:", "origin:\n  - change-000042/spec\nstatus:"),
-  );
   for (const kind of ["research", "adr"]) {
     const id = kind + "-000001";
     await write(
@@ -634,7 +729,6 @@ void test("indexing origin, research and adr preserves existing self-reference r
   const result = await validateProject(await loadConfig(root));
   assert(!result.diagnostics.some((d) => d.severity === "error"));
   for (const [target, kind] of [
-    ["change-000042/spec", "origin"],
     ["research-000001", "research"],
     ["adr-000001", "adr"],
   ] as const) {
@@ -673,10 +767,10 @@ void test("scenario coverage follows typed incoming edges from the same change",
     s.replace("  - [" + requirement + "]", "  - Пример [" + requirement + "]"),
   );
   await edit(root, planPath, (s) =>
-    s.replace("status:", "origin:\n  - " + requirement + "\nstatus:"),
+    s.replace("status:", "extra:\n  - " + requirement + "\nstatus:"),
   );
   const uncovered = await validate();
-  assert(uncovered.incoming.get(requirement)?.some((edge) => edge.kind === "origin"));
+  assert(!uncovered.incoming.get(requirement)?.some((edge) => edge.kind === "extra"));
   assert(uncovered.diagnostics.some((d) => d.code === "E_PLAN_COVERAGE"));
   await edit(root, specPath, (s) =>
     s.replace("Пример [" + requirement + "]", "[" + base + "plan/P-1]"),
@@ -730,25 +824,25 @@ void test("Depends on rejects self, cross-plan and cyclic edges", async (t) => {
 
 void test("supersedes cycles are independent of other incoming references", async (t) => {
   const root = await project(t);
-  const file = "viaferrata/specs/export.md";
-  const base = await fs.readFile(path.join(root, file), "utf8");
+  const file = "viaferrata/research/7.md";
   for (const [id, target] of [
     ["7", "8"],
     ["8", "9"],
     ["9", "7"],
   ]) {
-    const field = id === "9" ? "origin" : "supersedes";
-    const body = base
-      .replace("srs-000007", "srs-00000" + id)
-      .replace("status: draft", "status: draft\n" + field + ":\n  - srs-00000" + target);
-    await write(root, id === "7" ? file : file.replace("export", id), body);
+    const field = id === "9" ? "research" : "supersedes";
+    await write(
+      root,
+      file.replace("7", id),
+      `---\nid: research-00000${id}\nstatus: draft\ncreated: "2026-11-10"\nupdated: "2026-11-10"\n${field}:\n  - research-00000${target}\n---\n# CSV\n`,
+    );
   }
   assert.equal(run(["validate"], root).status, 0);
-  await edit(root, file.replace("export", "9"), (s) => s.replace("origin:", "supersedes:"));
+  await edit(root, file.replace("7", "9"), (s) => s.replace("research:", "supersedes:"));
   const result = run(["validate"], root);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /\[relation-cycle\].*supersedes/);
-  for (const id of ["srs-000007", "srs-000008", "srs-000009"]) {
+  for (const id of ["research-000007", "research-000008", "research-000009"]) {
     assert.ok(result.stderr.includes(id), result.stderr);
   }
 });
