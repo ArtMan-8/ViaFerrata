@@ -3,8 +3,6 @@ id: change-000042/spec
 status: draft
 created: "2026-11-10"
 updated: "2026-11-12"
-scope:
-  - "src/export.js"
 ---
 
 # Пустой CSV

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import { Socket } from "node:net";
 import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../config.ts";
-import { edit, project, run, write } from "../tests/helpers.ts";
+import { edit, project, run, runMocked, write } from "../tests/helpers.ts";
 import { completeChange } from "./complete.ts";
 
 void test("complete evaluates the working change, preserves rejected plans and supports retries", async (t) => {
@@ -48,9 +49,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
     );
   }
   await edit(root, dir + "spec.md", (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n");
+  const local = ".viaferrata/changes/" + change + "/";
+  const scopeFile = local + "scope.yaml";
+  await write(root, scopeFile, "scope: [src/export.js]\n");
   const digest = run(["scope", change, "--digest"], root).stdout.trim();
   const policy = createHash("sha256").update('["test"]').digest("hex");
-  const local = ".viaferrata/changes/" + change + "/";
   const acceptance = local + "approval.yaml";
   const results = local + "checks.yaml";
   const approval = `scope_check: {base: "${base}", digest: "${digest}"}\ncompletion_digest: "${policy}"\n`;
@@ -71,6 +74,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
   });
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
+  const masks = path.join(root, scopeFile);
+  await fs.rename(masks, masks + ".saved");
+  assert.match(cli().stderr, /scope\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
+  await fs.rename(masks + ".saved", masks);
   const advice =
     "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
   const failurePrefix = results + ":1:1 E_COMPLETION_BLOCKED: ";
@@ -136,6 +144,40 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, results, report);
   const intentPath = dir + "intent.md";
   const intent = await fs.readFile(path.join(root, intentPath), "utf8");
+
+  await t.test("validate and complete check issue offline and tolerate repeats", async (sub) => {
+    sub.after(async () => {
+      await write(root, intentPath, intent);
+      await write(root, dir + "plan.md", plan);
+    });
+    const offline = () => assert.fail("unexpected network request");
+    const fetch = sub.mock.method(globalThis, "fetch", offline);
+    const connect = sub.mock.method(Socket.prototype, "connect", offline);
+    await write(root, intentPath, intent.replace("status:", "issue:\n  - PROJ-123\nstatus:"));
+    const rejected = await runMocked(sub, ["complete", change], root);
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /E_REFERENCE_SYNTAX: \[external-url\]/);
+    assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
+
+    const issue = "  - https://tracker.invalid/123\n";
+    await write(
+      root,
+      intentPath,
+      intent.replace("status:", "issue:\n" + issue.repeat(2) + "status:"),
+    );
+    for (const args of [["validate"], ["complete", change]]) {
+      const { status, stderr } = await runMocked(sub, args, root);
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /W_FORM: \[duplicate-external-url\]/);
+    }
+    assert.equal(
+      await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
+      plan.replace("'in_progress'", "completed"),
+    );
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(connect.mock.callCount(), 0);
+  });
+
   const second = intent + "\n### AC-2: Порядок колонок\n\n";
   const example = "\n```md\n- Verification: пример\n```\n";
   for (const details of ["", "- Verification: один\n- Verification: два\n"]) {
@@ -215,7 +257,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, "outside", "outside scope");
   assert.match(cli().stderr, /outside/);
   await fs.unlink(path.join(root, "outside"));
-  await edit(root, dir + "spec.md", (s) => s.replace("src/export.js", "*"));
+  await write(root, scopeFile, 'scope: ["*"]\n');
+  assert.match(cli().stderr, /E_SCOPE:.*scope\.yaml/);
+  assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await write(
     root,
     acceptance,
@@ -355,22 +399,62 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const lite = cli();
   assert.equal(lite.status, 0, lite.text);
 
+  await t.test(
+    "only verification-coverage requires at least one recognized AC",
+    async (subtest) => {
+      const spec = await fs.readFile(path.join(root, dir, "spec.md"), "utf8");
+      subtest.after(async () => {
+        await write(root, "viaferrata.toml", 'profile = "lite"\n');
+        await write(root, intentPath, intent);
+        await write(root, dir + "spec.md", spec);
+      });
+      const withoutAC = plan.split("  - Covers:")[0];
+      await write(root, intentPath, intent.split("### AC-1:")[0] + "Сохранить заголовок CSV.\n");
+      await write(root, dir + "spec.md", spec.replace("[change-000042/intent/AC-1]", "Intent"));
+      for (const [toml, required] of [
+        ['profile = "strict"', true],
+        ['profile = "lite"\nrequired_checks = ["verification-coverage"]', true],
+        ['profile = "lite"\nrequired_checks = ["plan-requirement-coverage"]', false],
+        ['profile = "lite"', false],
+      ] as const) {
+        await write(root, "viaferrata.toml", toml + "\n");
+        await write(root, dir + "plan.md", withoutAC);
+        const attempt = cli();
+        assert.match(attempt.stderr, /W_FORM: \[intent-criteria\]/);
+        assert.equal(attempt.status, required ? 2 : 0, attempt.text);
+        if (required) {
+          assert.match(
+            attempt.stderr,
+            /intent\.md:1:1 E_COMPLETION_BLOCKED: \[verification-coverage\]/,
+          );
+          assert.match(attempt.stderr, /Acceptance Criteria.*### AC-1:.*Verification:/);
+        }
+        assert.equal(
+          await fs.readFile(path.join(root, dir, "plan.md"), "utf8"),
+          required ? withoutAC : withoutAC.replace("'in_progress'", "completed"),
+        );
+      }
+    },
+  );
+
   await write(root, dir + "plan.md", plan);
   await edit(root, dir + "spec.md", (s) =>
-    s.replace(
-      "## Requirements",
-      [
+    s
+      .replace("status:", "srs:\n  - srs-000007\nstatus:")
+      .replace(
         "## Requirements",
-        "",
-        "### R-1: Дополнительная выборка",
-        "",
-        "```yaml",
-        "operation: add",
-        "changes: srs-000007/R-2",
-        "after: Поддерживается выборка по дате.",
-        "```",
-      ].join("\n"),
-    ),
+        [
+          "## Requirements",
+          "",
+          "### R-1: Дополнительная выборка",
+          "",
+          "```yaml",
+          "operation: add",
+          "changes: srs-000007/R-2",
+          "after: Поддерживается выборка по дате.",
+          "```",
+        ].join("\n"),
+      ),
   );
   await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();
@@ -393,6 +477,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.match(scope.stderr, /E_SCOPE:[\s\S]*untracked: "other\/notes\.txt" — путь вне scope\./);
   assert.doesNotMatch(scope.stderr, /ideas/);
   assert.deepEqual(await readPlan(), completed);
+  await fs.rename(masks, masks + ".saved");
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
   await t.test("repeat after an out-of-scope edit requires a check before further writes", () => {

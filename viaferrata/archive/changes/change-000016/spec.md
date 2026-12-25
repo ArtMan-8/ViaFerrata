@@ -2,7 +2,9 @@
 id: "change-000016/spec"
 status: approved
 created: "2026-12-13"
-updated: "2026-12-13"
+updated: "2026-12-25"
+srs:
+  - srs-000003
 scope:
   - "instructions/workflow.md"
   - "src/commands/change-input.ts"

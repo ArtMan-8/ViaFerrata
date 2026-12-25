@@ -79,7 +79,15 @@ void test(
       const report = command(executable, ["new", type, "Custom *root*"], custom);
       const endDate = new Date().toISOString().slice(0, 10);
       assert.equal(report.includes("completion_checks"), type === "change");
-      if (type !== "change") {
+      if (type === "change") {
+        const masks = `.viaferrata/changes/${id}/scope.yaml`;
+        assert.ok(report.includes(masks));
+        await write(custom, masks, "scope: []\n");
+        assert.equal(
+          command(executable, ["scope", id, "--digest"], custom).trim(),
+          "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        );
+      } else {
         assert.match(report, /до создания файловых ссылок.*«Назначение разделов».*--help/i);
       }
 
@@ -87,6 +95,10 @@ void test(
       for (const form of forms) {
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
         const draft = await fs.readFile(path.join(custom, "project/docs", dir, relative), "utf8");
+        if (form === "spec") {
+          assert.doesNotMatch(draft, /\bscope\b/i);
+          assert.match(draft, /## Change Boundaries[\s\S]*completion_checks:/);
+        }
         const date = /^created: "(\d{4}-\d{2}-\d{2})"$/m.exec(draft)?.[1];
         assert.ok(date && (date === startDate || date === endDate));
         const template = await fs.readFile(
@@ -225,6 +237,7 @@ void test(
     for (const arg of ["change-000002", "--stdin"]) {
       assert.match(run(["summary", arg], consumerCwd, movedExecutable).stderr, /E_CLI_SYNTAX/);
     }
+    await write(target, ".viaferrata/changes/change-000002/scope.yaml", "scope: []\n");
     const digest = command(
       movedExecutable,
       ["scope", "change-000002", "--digest"],
@@ -297,8 +310,11 @@ void test(
           "before: CSV содержит колонки id,name и строку заголовка даже при отсутствии записей.",
           "```",
         ].join("\n");
-        await edit(projectRoot, bundle + "spec.md", (s) => s.replace("## Requirements", removal));
+        await edit(projectRoot, bundle + "spec.md", (s) =>
+          s.replace("status:", "srs:\n  - srs-000007\nstatus:").replace("## Requirements", removal),
+        );
       }
+      await write(projectRoot, local + "scope.yaml", "scope: [src/export.js]\n");
       command(movedExecutable, ["scope", id, "--record"], projectRoot);
       const record = {
         subject: "test",
@@ -327,6 +343,8 @@ void test(
         );
       }
       assert.match(command(movedExecutable, ["complete", id], projectRoot), /completed/);
+      const masks = path.join(projectRoot, local, "scope.yaml");
+      await fs.rename(masks, masks + ".saved");
       assert.match(
         command(movedExecutable, ["complete", id, "--check-deltas"], projectRoot),
         profile === "lite" ? /R-1 remove srs-000007\/R-1 — найдено/ : /Нет дельт modify или remove/,

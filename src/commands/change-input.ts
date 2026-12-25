@@ -36,7 +36,7 @@ export function parseChangeInput(bytes: Buffer, file: string) {
 export function changeInputPath(
   root: string,
   change: string,
-  name: "approval" | "checks" | "completed-deltas",
+  name: "approval" | "checks" | "completed-deltas" | "scope",
 ) {
   return path.join(root, ".viaferrata", "changes", change, name + ".yaml");
 }
@@ -44,30 +44,45 @@ export function changeInputPath(
 export const retryAdvice =
   "Проверьте, есть ли применимый успешный результат. Если есть, укажите его в отчёте. Если исход внешней операции неизвестен, запросите её состояние по ID запуска. Если исход по-прежнему неизвестен и повтор опасен, не повторяйте операцию и отложите зависимый шаг. Повторяйте проверку, только если это безопасно, разрешено и нет применимого успешного результата.";
 
-export async function readChangeInput(
-  root: string,
-  change: string,
-  name: "approval" | "checks",
-): Promise<ChangeInput> {
-  const file = changeInputPath(root, change, name);
+export async function readInputBytes(file: string, missing: string) {
   try {
     await checkPath(file, false);
     if (!(await fs.lstat(file)).isFile()) {
       throw new CommandError("E_IO", "Требуется обычный файл.", file);
     }
 
-    const { data } = parseChangeInput(await fs.readFile(file), file);
-    return { file, data };
+    return await fs.readFile(file);
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
-      const message =
-        name === "approval"
-          ? `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте маски и проверки Spec с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`
-          : "Отчёт отсутствует. " + retryAdvice + " Восстановите отчёт по подтверждённым данным.";
-      throw new CommandError("E_DOCUMENT_NOT_FOUND", message, file);
+      throw new CommandError("E_DOCUMENT_NOT_FOUND", missing, file);
     }
 
-    if (isFileError(error) || errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") {
+    if (isFileError(error)) {
+      throw new CommandError("E_IO", errorMessage(error), file);
+    }
+
+    throw error;
+  }
+}
+
+export async function readChangeInput(
+  root: string,
+  change: string,
+  name: "approval" | "checks" | "scope",
+) {
+  const file = changeInputPath(root, change, name);
+  const missing = {
+    approval: `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте маски в scope.yaml и проверки в Spec с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`,
+    checks: "Отчёт отсутствует. " + retryAdvice + " Восстановите отчёт по подтверждённым данным.",
+    scope:
+      "Нет scope.yaml. Подготовьте маски для согласования или восстановите их по принятому решению этой задачи.",
+  };
+  const bytes = await readInputBytes(file, missing[name]);
+  try {
+    const { data } = parseChangeInput(bytes, file);
+    return { file, data, bytes };
+  } catch (error) {
+    if (errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") {
       throw new CommandError("E_IO", errorMessage(error), file);
     }
 

@@ -44,7 +44,7 @@ function relevantFiles(project: ValidationResult, change: string) {
 
     files.add(doc.file);
     for (const ref of [...(doc.metadata?.references ?? []), ...(doc.body?.references ?? [])]) {
-      if (ref.key === "origin" || ref.key === "supersedes") {
+      if (ref.key === "issue" || ref.key === "supersedes") {
         continue;
       }
 
@@ -180,24 +180,27 @@ function verifyReport(
     return;
   }
 
-  for (const ac of intent.body!.locals) {
-    if (!ac.startsWith("AC-")) {
-      continue;
-    }
+  const criteria = intent.body!.criteria;
+  if (!criteria?.size) {
+    throw new CommandError(
+      coverageRules.verificationCoverage,
+      "В Intent не распознан ни один критерий приёмки. В разделе Acceptance Criteria оформите хотя бы один критерий с заголовком «### AC-1: Название» и строкой «- Verification: способ проверки».",
+      intent.file,
+    );
+  }
 
+  for (const [ac, criterion] of criteria) {
     if (
       !records.some(
         (row) => successful(row) && Array.isArray(row.verifies) && row.verifies.includes(ac),
       )
     ) {
-      const criterion = intent.body!.criteria?.get(ac);
-      const title = criterion ? ": " + excerpt(criterion.title) : "";
-      const hint = criterion?.verification
+      const hint = criterion.verification
         ? "Verification: " + excerpt(criterion.verification)
-        : `См. ${intent.file}:${criterion?.line ?? 1}`;
+        : `См. ${intent.file}:${criterion.line}`;
       throw new CommandError(
         coverageRules.verificationCoverage,
-        `Нет успешной проверки для ${ac}${title}. ${hint}\nСопоставьте ожидаемый результат с фактическим. Укажите в verifies только подтверждённые критерии. ${retryAdvice}`,
+        `Нет успешной проверки для ${ac}: ${excerpt(criterion.title)}. ${hint}\nСопоставьте ожидаемый результат с фактическим. Укажите в verifies только подтверждённые критерии. ${retryAdvice}`,
         input.file,
       );
     }

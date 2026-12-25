@@ -22,8 +22,8 @@ const fieldNames = new Set([
   "execution",
   "created",
   "updated",
-  "scope",
-  "origin",
+  "issue",
+  "srs",
   "research",
   "adr",
   "supersedes",
@@ -34,6 +34,14 @@ function nonemptyStrings(value: unknown): value is string[] {
     Array.isArray(value) &&
     value.length > 0 &&
     value.every((item: unknown) => typeof item === "string" && item.trim().length > 0)
+  );
+}
+
+function isIssueUrl(value: string): boolean {
+  // The URL parser can repair missing slashes, strip whitespace and discard empty credentials.
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];
+  return (
+    !!authority && !authority.includes("@") && !/[\\\s\p{Cc}]/u.test(value) && URL.canParse(value)
   );
 }
 
@@ -59,7 +67,8 @@ function readFrontMatter(
 
   const bodyOffset = match[0].length;
   const start = raw.indexOf("\n") + 1;
-  const yaml = parseDocument(match[1], { version: "1.2", uniqueKeys: true });
+  // Diagnostics already carry a position. YAML excerpts could expose a private ticket URL.
+  const yaml = parseDocument(match[1], { version: "1.2", uniqueKeys: true, prettyErrors: false });
   for (const error of yaml.errors) {
     diagnostics.add(
       metadataRules.validYaml,
@@ -231,44 +240,78 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
     }
   }
 
-  for (const key of ["scope", "origin", "research", "adr", "supersedes"]) {
+  for (const key of ["issue", "srs", "research", "adr", "supersedes"]) {
     if (!(key in front.value.fields)) {
       continue;
-    }
-
-    if (key === "scope" && type !== "spec") {
-      field(key, metadataRules.scopeDocumentType, "scope разрешён только в задачной Spec.");
     }
 
     if (key === "supersedes" && !["intent", "srs", "research", "adr"].includes(type)) {
       field(key, metadataRules.supersedesDocumentType, `supersedes для ${type} не поддерживается.`);
     }
 
-    const node = nodeFor(key);
+    if (key === "issue" && type !== "intent") {
+      field(
+        key,
+        referenceRules.relationType,
+        "Поле issue допустимо только в Intent. Удалите его из этого документа.",
+      );
+      continue;
+    }
+
     const values = front.value.fields[key];
+    if (key === "srs" && type !== "spec") {
+      const targets = nonemptyStrings(values) ? " → " + values.join(", ") : "";
+      field(
+        key,
+        referenceRules.relationType,
+        `${front.value.identity.id}${targets}: srs допустимо только в Spec.`,
+      );
+    }
+
+    const node = nodeFor(key);
     if (!isSeq(node) || !nonemptyStrings(values)) {
       field(
         key,
-        key === "scope" ? metadataRules.scopeList : referenceRules.referenceList,
-        `${key} должен быть непустым массивом строк${key === "scope" ? "" : " через дефисы"}; исправьте форму.`,
+        referenceRules.referenceList,
+        `${key} должен быть непустым массивом строк через дефисы; исправьте форму.`,
       );
 
       continue;
     }
 
-    if (key !== "scope" && node.flow) {
+    if (node.flow) {
       field(key, referenceRules.referenceListStyle, `${key}: используйте список через дефисы.`);
     }
 
-    if (key !== "scope") {
-      values.forEach((value, i) =>
-        references.push({
-          value,
-          key,
-          offset: start + (isNode(node.items[i]) ? (node.items[i].range?.[0] ?? 0) : 0),
-        }),
-      );
-    }
+    const issues = key === "issue" ? new Set<string>() : undefined;
+    values.forEach((value, i) => {
+      const offset = start + (isNode(node.items[i]) ? (node.items[i].range?.[0] ?? 0) : 0);
+      if (issues) {
+        if (!isIssueUrl(value)) {
+          diagnostics.add(
+            referenceRules.externalUrl,
+            "Неверный URL в issue. Укажите полный адрес HTTP или HTTPS с узлом, без данных пользователя, пробелов, управляющих символов и обратных косых черт.",
+            offset,
+          );
+
+          return;
+        }
+
+        if (issues.has(value)) {
+          diagnostics.add(
+            referenceRules.duplicateExternalUrl,
+            "URL в issue повторяется. Удалите повтор.",
+            offset,
+          );
+
+          return;
+        }
+
+        issues.add(value);
+      }
+
+      references.push({ value, key, offset });
+    });
   }
 
   return {

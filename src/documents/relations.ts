@@ -1,6 +1,7 @@
 import type { Diagnostic } from "../diagnostics.ts";
 import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
+import { validReferenceType } from "./references.ts";
 import { addressIdentity } from "./schema.ts";
 import type { AddressIdentity, ParsedDocument, Reference } from "./types.ts";
 
@@ -86,6 +87,17 @@ export interface IncomingRelation {
 
 export function indexRelations(documents: readonly ParsedDocument[]) {
   const incoming = new Map<string, IncomingRelation[]>();
+  function addIncoming(target: string, source: string, kind: string) {
+    const edges = incoming.get(target) ?? [];
+    // A partial archive move can leave two files with the same Intent ID.
+    if (kind === "issue" && edges.some((edge) => edge.source === source)) {
+      return;
+    }
+
+    edges.push({ source, kind });
+    incoming.set(target, edges);
+  }
+
   const diagnostics: Diagnostic[] = [];
   const dependencies = new Map<string, Edge[]>();
   const replacements = new Map<string, Edge[]>();
@@ -94,15 +106,27 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
       continue;
     }
 
-    const id = doc.metadata.identity.id;
+    const { id, type } = doc.metadata.identity;
     const collector = new SourceDiagnostics(doc);
     for (const ref of [...doc.metadata.references, ...(doc.body?.references ?? [])]) {
-      if (!ref.key || (ref.key !== "supersedes" && ref.owner === undefined)) {
+      if (!ref.key || (ref.key === "srs" && type !== "spec")) {
+        continue;
+      }
+
+      // Intent URLs have already been checked and deduplicated during metadata parsing.
+      if (ref.key === "issue") {
+        addIncoming(ref.value, id, ref.key);
+        continue;
+      }
+
+      // Only supersedes and element-level relations forbid self-references.
+      const metadataLink = ["research", "adr", "srs"].includes(ref.key);
+      if (!metadataLink && ref.key !== "supersedes" && !ref.owner) {
         continue;
       }
 
       const source = ref.owner ? id + "/" + ref.owner : id;
-      if (ref.value === source) {
+      if (!metadataLink && ref.value === source) {
         collector.add(
           referenceRules.relationSelf,
           `${source}: самоссылка ${ref.key} → ${ref.value}.`,
@@ -127,16 +151,11 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
         continue;
       }
 
-      if (
-        ref.key === "supersedes" &&
-        (target.type !== doc.metadata.identity.type || target.local)
-      ) {
+      if (!validReferenceType(ref.key, type, target)) {
         continue;
       }
 
-      const incomingEdges = incoming.get(ref.value) ?? [];
-      incomingEdges.push({ source, kind: ref.key });
-      incoming.set(ref.value, incomingEdges);
+      addIncoming(ref.value, source, ref.key);
       if (ref.key === "Depends on" || ref.key === "supersedes") {
         const graph = ref.key === "Depends on" ? dependencies : replacements;
         const edges = graph.get(source) ?? [];

@@ -2,7 +2,10 @@
 id: "change-000006/spec"
 status: "approved"
 created: "2026-11-22"
-updated: "2026-11-22"
+updated: "2026-12-25"
+srs:
+  - srs-000001
+  - srs-000003
 scope:
   - "README.md"
   - "docs/quickstart.md"

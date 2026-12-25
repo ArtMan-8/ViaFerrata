@@ -2,7 +2,11 @@
 id: "change-000011/spec"
 status: approved
 created: "2026-11-23"
-updated: "2026-11-24"
+updated: "2026-12-25"
+srs:
+  - srs-000001
+  - srs-000002
+  - srs-000003
 scope:
   - "instructions/workflow.md"
   - "src/cli/output.ts"

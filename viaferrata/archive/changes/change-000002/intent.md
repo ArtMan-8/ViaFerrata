@@ -3,8 +3,6 @@ id: change-000002/intent
 status: approved
 created: "2026-11-13"
 updated: "2026-11-13"
-origin:
-  - change-000001/intent
 ---
 
 # Подключение проекта командой init
