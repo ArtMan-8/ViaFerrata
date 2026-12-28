@@ -39,6 +39,7 @@ export interface Reference {
   readonly offset: number;
   readonly key?: string;
   readonly owner?: string;
+  readonly operation?: "add" | "modify" | "remove";
 }
 
 export interface DocumentMetadata {
@@ -46,15 +47,6 @@ export interface DocumentMetadata {
   readonly fields: Readonly<Record<string, unknown>>;
   readonly bodyOffset: number;
   readonly references: readonly Reference[];
-}
-
-export interface RequirementDelta {
-  readonly local: string;
-  readonly operation: "add" | "modify" | "remove";
-  readonly target: string;
-  readonly offset: number;
-  readonly before?: string;
-  readonly after?: string;
 }
 
 export interface Criterion {
@@ -68,7 +60,6 @@ export interface DocumentBody {
   readonly sections: ReadonlyMap<string, { title: string; text: string }>;
   readonly criteria?: ReadonlyMap<string, Criterion>;
   readonly openSteps?: readonly string[];
-  readonly deltas?: readonly RequirementDelta[];
   readonly locals: ReadonlySet<string>;
   readonly references: readonly Reference[];
 }

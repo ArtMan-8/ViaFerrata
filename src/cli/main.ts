@@ -105,11 +105,8 @@ export async function main(
     const config = await loadConfig(root);
     if (args.command === "complete") {
       output.log(
-        await completeChange(
-          config,
-          args.change,
-          (warning) => output.error(formatDiagnostic(warning)),
-          args.checkDeltas,
+        await completeChange(config, args.change, (warning) =>
+          output.error(formatDiagnostic(warning)),
         ),
       );
 
@@ -154,7 +151,9 @@ export async function main(
       }
 
       if (warnings.length) {
-        output.error("Список рабочих дельт проекта может быть неполным. Проверьте указанные Spec.");
+        output.error(
+          "Список рабочих связей Changes проекта может быть неполным. Проверьте указанные Spec.",
+        );
       }
 
       output.log(currentReport(result, args.target));

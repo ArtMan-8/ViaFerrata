@@ -48,10 +48,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
         .replace("execution: not_started", "execution: 'in_progress' # preserve"),
     );
   }
-  await edit(root, dir + "spec.md", (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n");
   const local = ".viaferrata/changes/" + change + "/";
-  const scopeFile = local + "scope.yaml";
-  await write(root, scopeFile, "scope: [src/export.js]\n");
+  const conditionsFile = local + "conditions.yaml";
+  await write(root, conditionsFile, "scope: [src/export.js]\ncompletion_checks: [test]\n");
   const digest = run(["scope", change, "--digest"], root).stdout.trim();
   const policy = createHash("sha256").update('["test"]').digest("hex");
   const acceptance = local + "approval.yaml";
@@ -74,9 +73,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
   });
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
-  const masks = path.join(root, scopeFile);
+  const masks = path.join(root, conditionsFile);
   await fs.rename(masks, masks + ".saved");
-  assert.match(cli().stderr, /scope\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+  assert.match(cli().stderr, /conditions\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await fs.rename(masks + ".saved", masks);
   const advice =
@@ -202,11 +201,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, dir + "plan.md", plan);
   await write(root, intentPath, intent);
   await write(root, results, report);
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test]", "completion_checks: ["),
   );
-  assert.match(cli().stderr, /E_YAML:.*Некорректный YAML/);
-  await edit(root, dir + "spec.md", (s) =>
+  assert.match(cli().stderr, /conditions\.yaml:1:1 E_YAML/);
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [\n", "completion_checks: [test]\n"),
   );
 
@@ -242,7 +241,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, results, report);
   const configPath = path.join(root, "viaferrata.toml");
   const originalConfig = await fs.readFile(configPath, "utf8");
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test]", "completion_checks: [test, build]"),
   );
   assert.equal(run(["scope", change, "--check"], root).status, 0);
@@ -251,14 +250,14 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.match(policyChanged.stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   assert.deepEqual(await fs.readFile(path.join(root, acceptance)), initialApproval);
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test, build]", "completion_checks: [test]"),
   );
   await write(root, "outside", "outside scope");
   assert.match(cli().stderr, /outside/);
   await fs.unlink(path.join(root, "outside"));
-  await write(root, scopeFile, 'scope: ["*"]\n');
-  assert.match(cli().stderr, /E_SCOPE:.*scope\.yaml/);
+  await write(root, conditionsFile, 'scope: ["*"]\ncompletion_checks: [test]\n');
+  assert.match(cli().stderr, /E_SCOPE:.*conditions\.yaml/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await write(
     root,
@@ -370,7 +369,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const limits =
     change +
     ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена.";
-  await t.test("repeat without deltas explains its limits without requesting sync", () => {
+  await t.test("repeat explains its limits without requesting sync", () => {
     assert.equal(repeated.stdout.trim(), limits);
   });
   assert.doesNotMatch(result.stderr + repeated.stderr, /W_SYNC_PENDING/);
@@ -438,33 +437,10 @@ void test("complete evaluates the working change, preserves rejected plans and s
   );
 
   await write(root, dir + "plan.md", plan);
-  await edit(root, dir + "spec.md", (s) =>
-    s
-      .replace("status:", "srs:\n  - srs-000007\nstatus:")
-      .replace(
-        "## Requirements",
-        [
-          "## Requirements",
-          "",
-          "### R-1: Дополнительная выборка",
-          "",
-          "```yaml",
-          "operation: add",
-          "changes: srs-000007/R-2",
-          "after: Поддерживается выборка по дате.",
-          "```",
-        ].join("\n"),
-      ),
-  );
   await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();
   assert.equal(first.status, 0, first.text);
-  await t.test("first completion with deltas checks future paths before transfer", () => {
-    assert.match(
-      first.stdout,
-      /completed\.\nСверьте дельту с SRS.*будущие пути со scope.*В пределах поручения.*обновите связанные разделы.*Только после полного переноса архивируйте комплект и выполните vf validate/,
-    );
-  });
+  assert.equal(first.stdout.trim(), change + ": completed.");
   const readPlan = () => fs.readFile(path.join(root, dir, "plan.md"));
   await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
     code: "ENOENT",
@@ -480,22 +456,8 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await fs.rename(masks, masks + ".saved");
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
-  await t.test("repeat after an out-of-scope edit requires a check before further writes", () => {
-    assert.ok(retry.stdout.startsWith(limits), retry.stdout);
-    assert.match(
-      retry.stdout,
-      /Если вам поручено продолжение.*проверьте границы до записи.*состояние SRS и комплекта.*оставшиеся действия/,
-    );
-  });
-  assert.ok(
-    retry.stderr.includes(
-      dir +
-        "spec.md:1:1 W_SYNC_PENDING: [pending-synchronization] " +
-        change +
-        ": Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.",
-    ),
-    retry.stderr,
-  );
+  assert.equal(retry.stdout.trim(), limits);
+  assert.doesNotMatch(retry.stderr, /W_SYNC_PENDING/);
   assert.deepEqual(await readPlan(), completed);
 });
 

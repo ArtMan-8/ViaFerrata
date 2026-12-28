@@ -17,10 +17,9 @@ import { addressIdentity, executions, requiredChangeTypes, statuses } from "../d
 import type { ParsedDocument } from "../documents/types.ts";
 import { checkPath, writeAndClose } from "../filesystem.ts";
 import { coverageRules } from "../rules/coverage.ts";
-import { deltaRules } from "../rules/delta.ts";
 import { readChangeInput, retryAdvice, type ChangeInput } from "./change-input.ts";
-import { checkDeltaRecords, prepareTransfers, publishTransfers } from "./completed-deltas.ts";
-import { completionChecks, completionDigest } from "./completion-checks.ts";
+import { completionDigest } from "./completion-checks.ts";
+import { approvedSrs } from "./current.ts";
 import { baseConfig } from "./scope.git.ts";
 import { checkAcceptedScope } from "./scope.ts";
 import { validateProject, type ValidationResult } from "./validate.ts";
@@ -297,7 +296,6 @@ export async function completeChange(
   config: Config,
   change: string,
   warn: (item: Diagnostic) => void,
-  checkDeltas = false,
 ) {
   const project = await validateProject(config);
   const bundle = project.index.bundles.get(change);
@@ -319,9 +317,7 @@ export async function completeChange(
   );
   for (const item of project.diagnostics) {
     if (item.severity === "warning") {
-      if (!checkDeltas || item.code !== "W_SYNC_PENDING") {
-        warn(item);
-      }
+      warn(item);
     } else if (
       files.has(item.file) ||
       item.file === dir ||
@@ -355,27 +351,20 @@ export async function completeChange(
     throw new CommandError("E_STRUCTURE", "Требуется полный рабочий комплект.", dir);
   }
 
-  const hasDelta = Boolean(spec.body?.deltas?.length);
-  if (!checkDeltas && plan.metadata?.fields.execution === "completed") {
-    const result =
+  if (plan.metadata?.fields.execution === "completed") {
+    return (
       change +
-      ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена.";
-    return hasDelta
-      ? result +
-          "\nЕсли вам поручено продолжение, проверьте границы до записи. При успехе сверьте состояние SRS и комплекта и выполните оставшиеся действия."
-      : result;
+      ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена."
+    );
   }
 
   const execution = plan.metadata?.fields.execution;
-  const expected = checkDeltas ? "completed" : "in_progress";
-  if (execution !== expected) {
+  if (execution !== "in_progress") {
     throw new CommandError(
       typeof execution === "string" && executions.includes(execution)
         ? "E_COMPLETION_BLOCKED"
         : "E_FIELD",
-      checkDeltas
-        ? "Для проверки подтверждений требуется completed."
-        : "Для завершения требуется in_progress.",
+      "Для завершения требуется in_progress.",
       plan.file,
     );
   }
@@ -393,20 +382,26 @@ export async function completeChange(
     }
   }
 
-  if (checkDeltas) {
-    if (
-      project.diagnostics.some(
-        (d) => d.file === spec.file && d.ruleId === deltaRules.requirementDelta.id,
-      )
-    ) {
+  for (const ref of spec.body?.references ?? []) {
+    if (!ref.operation) {
+      continue;
+    }
+
+    const [id, local] = ref.value.split("/");
+    const srs = project.index.documents.get(id);
+    const active = approvedSrs(srs);
+    const removed = active
+      ? !active.locals.has(local)
+      : srs?.archived && srs.metadata?.fields.status === "cancelled" && srs.body?.locals.has(local);
+    if (ref.operation === "remove" ? !removed : !active?.locals.has(local)) {
       throw new CommandError(
-        "E_FIELD",
-        "Не все дельты распознаны. Сверьте блоки YAML в Requirements.",
+        "E_COMPLETION_BLOCKED",
+        ref.operation === "remove"
+          ? `Проверьте снятие ${ref.value}. Сохраните действующую SRS или её последнюю редакцию в архиве.`
+          : `Для ${ref.operation} требуется ${ref.value} в действующей SRS.`,
         spec.file,
       );
     }
-
-    return checkDeltaRecords(config.root, change, spec.body?.deltas ?? []);
   }
 
   if (!plan.body?.locals.size || ![...plan.body.locals].some((id) => id.startsWith("P-"))) {
@@ -422,8 +417,7 @@ export async function completeChange(
   }
 
   const accepted = await readChangeInput(config.root, change, "approval");
-  const { base } = await checkAcceptedScope(config, change, accepted);
-  const checks = completionChecks(spec.raw.slice(spec.metadata!.bodyOffset), spec.file);
+  const { base, checks } = await checkAcceptedScope(config, change, accepted);
   await checkPolicy(config, accepted, checks, base);
   verifyReport(
     await readChangeInput(config.root, change, "checks"),
@@ -432,15 +426,6 @@ export async function completeChange(
     config.enabledRules.has("verification-coverage"),
   );
 
-  const edit = await prepareTransfers(change, base, project.index, project.transfers);
   await writeCompleted(plan);
-  if (edit) {
-    await publishTransfers(edit);
-  }
-
-  const result = change + ": completed.";
-  return hasDelta
-    ? result +
-        "\nСверьте дельту с SRS и будущие пути со scope. В пределах поручения примените дельту и обновите связанные разделы. Только после полного переноса архивируйте комплект и выполните vf validate."
-    : result;
+  return change + ": completed.";
 }

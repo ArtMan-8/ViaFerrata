@@ -65,17 +65,17 @@ void test("new and validate discover the nearest project and never skip invalid 
   assert.equal(location, path.join("viaferrata", "changes", "change-000001"));
   assert.match(
     hint.join(" "),
-    /draft.*\.viaferrata\/changes\/change-000001\/scope\.yaml.*SRS и архива.*scope: \[\].*Spec.*completion_checks.*Definition of Done/,
+    /draft.*\.viaferrata\/changes\/change-000001\/conditions\.yaml.*completion_checks.*SRS и архива.*scope: \[\]/,
   );
   assert.match(
     hint.join(" "),
-    /Покажите владельцу.*вместе с масками.*после согласования.*vf scope change-000001 --record и при успехе сразу vf scope change-000001 --check/,
+    /Покажите владельцу.*вместе с обоими списками.*после согласования.*vf scope change-000001 --record и при успехе сразу vf scope change-000001 --check/,
   );
-  const masks = ".viaferrata/changes/change-000001/scope.yaml";
+  const masks = ".viaferrata/changes/change-000001/conditions.yaml";
   const missing = run(["scope", "change-000001", "--digest"], child);
   assert.equal(missing.status, 2);
   assert.ok(missing.stderr.includes(masks + ":1:1 E_DOCUMENT_NOT_FOUND"));
-  await write(root, masks, "scope: []\n");
+  await write(root, masks, "scope: []\ncompletion_checks: []\n");
   const digest = run(["scope", "change-000001", "--digest"], child);
   assert.equal(digest.status, 0, digest.text);
   assert.equal(digest.stderr, "");
@@ -290,7 +290,6 @@ void test("both validate reports give parseable commands for a deep change", asy
     assert.deepEqual(argumentsFor(complete), {
       command: "complete",
       change: "change-000042",
-      checkDeltas: false,
     });
   }
 });

@@ -9,6 +9,7 @@ import type { Config } from "../config.ts";
 import type { Diagnostic } from "../diagnostics.ts";
 import { CommandError, errorCode, errorMessage, isFileError, exitCode } from "../diagnostics.ts";
 import { indexProject } from "../documents/index-project.ts";
+import { parseDocumentBody } from "../documents/markdown.ts";
 import { requiredChangeTypes } from "../documents/schema.ts";
 import { checkPath, writeAndClose } from "../filesystem.ts";
 import { packageRoot } from "../resources.ts";
@@ -63,6 +64,21 @@ export async function createDraft(
     const id = type === "change" ? identity?.change : identity?.id;
     if (id?.startsWith(type + "-")) {
       highest = Math.max(highest, Number(id.slice(type.length + 1)));
+    }
+  }
+
+  if (type === "srs") {
+    for (const bundle of inspected.index.bundles.values()) {
+      const spec = bundle.get("spec");
+      if (!spec?.metadata || bundle.get("plan")?.metadata?.fields.execution !== "cancelled") {
+        continue;
+      }
+
+      for (const ref of parseDocumentBody(spec, spec.metadata).value.references) {
+        if (ref.operation === "add") {
+          highest = Math.max(highest, Number(ref.value.split("/")[0].slice(4)));
+        }
+      }
     }
   }
 

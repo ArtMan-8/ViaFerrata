@@ -6,7 +6,7 @@ import { addressIdentity } from "../documents/schema.ts";
 export type DraftType = (typeof draftTypes)[number];
 
 export type Arguments =
-  | { command: "complete"; change: string; checkDeltas: boolean }
+  | { command: "complete"; change: string }
   | { command: "current"; target?: string }
   | { command: "help" }
   | { command: "version" }
@@ -21,12 +21,12 @@ const usageForms = {
   init: ["vf init [path] [--profile lite|strict] [--documents-root <path>]"],
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
   current: ["vf current", "vf current srs-NNNNNN", "vf current srs-NNNNNN/R-N"],
+  complete: ["vf complete change-NNNNNN"],
   validate: ["vf validate"],
   scope: [
     ...scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
     "vf scope change-NNNNNN --recover <commit>",
   ],
-  complete: ["vf complete change-NNNNNN", "vf complete change-NNNNNN --check-deltas"],
 };
 
 export const commandHelp = Object.values(usageForms).flat().join("\n");
@@ -56,7 +56,6 @@ export function argumentsFor(argv: string[]): Arguments {
     profile: { type: "string" },
     "documents-root": { type: "string" },
     check: { type: "boolean" },
-    "check-deltas": { type: "boolean" },
     digest: { type: "boolean" },
     record: { type: "boolean" },
     recover: { type: "string" },
@@ -119,11 +118,6 @@ export function argumentsFor(argv: string[]): Arguments {
     throw usage();
   }
 
-  const checkDeltas = values["check-deltas"] === true;
-  if (checkDeltas && command !== "complete") {
-    throw usage();
-  }
-
   const mode = scopeModes.find((name) => values[name]);
   const { recover } = values;
   if (command === "scope") {
@@ -169,7 +163,7 @@ export function argumentsFor(argv: string[]): Arguments {
     argument &&
     addressIdentity(argument)?.bundle
   ) {
-    return { command, change: argument, checkDeltas };
+    return { command, change: argument };
   }
 
   if (command === "current" && positionals.length <= 2) {

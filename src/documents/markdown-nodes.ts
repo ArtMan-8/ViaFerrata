@@ -33,18 +33,11 @@ const ignored = new Set([
   "imageReference",
 ]);
 
-export function topLevelMarkdownNodes(source: string): LocatedNode[] {
-  return parser.parse(source).children.map((node) => {
-    assertPosition(node);
-    return node;
-  });
-}
-
 export function plain(node: Nodes): string {
   return "value" in node ? node.value : "children" in node ? node.children.map(plain).join("") : "";
 }
 
-export function activeMarkdownNodes(source: string, sectionNodes?: LocatedNode[]): LocatedNode[] {
+export function activeMarkdownNodes(source: string): LocatedNode[] {
   const tree = parser.parse(source);
   const events: LocatedNode[] = [];
   const htmlStack: string[] = [];
@@ -65,7 +58,7 @@ export function activeMarkdownNodes(source: string, sectionNodes?: LocatedNode[]
     "wbr",
   ]);
 
-  function visitNode(node: Nodes, depth: number) {
+  function visitNode(node: Nodes) {
     if (node.type === "html") {
       const html = node.value.replace(/<!--[\s\S]*?-->/g, "");
       for (const tag of html.matchAll(/<(\/?)([a-z][\w-]*)\b[^>]*?(\/?)>/gi)) {
@@ -83,17 +76,6 @@ export function activeMarkdownNodes(source: string, sectionNodes?: LocatedNode[]
       return;
     }
 
-    if (
-      sectionNodes &&
-      !htmlStack.length &&
-      ((depth === 1 &&
-        (node.type === "heading" || (node.type === "code" && node.lang === "yaml"))) ||
-        (depth === 2 && node.type === "listItem"))
-    ) {
-      assertPosition(node);
-      sectionNodes.push(node);
-    }
-
     if (ignored.has(node.type)) {
       return;
     }
@@ -104,11 +86,11 @@ export function activeMarkdownNodes(source: string, sectionNodes?: LocatedNode[]
     }
 
     for (const child of "children" in node ? node.children : []) {
-      visitNode(child, depth + 1);
+      visitNode(child);
     }
   }
 
-  visitNode(tree, 0);
+  visitNode(tree);
   events.sort((a, b) => a.position.start.offset - b.position.start.offset);
   return events;
 }

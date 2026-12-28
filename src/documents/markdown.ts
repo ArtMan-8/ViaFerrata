@@ -2,7 +2,7 @@ import type { Heading } from "mdast";
 
 import { identityRules } from "../rules/identity.ts";
 import { structureRules } from "../rules/structure.ts";
-import { readRequirementDeltas } from "./deltas.ts";
+import { readChanges } from "./changes.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
 import {
   activeMarkdownNodes,
@@ -50,8 +50,7 @@ export function parseDocumentBody(
   const source =
     input.raw.slice(0, metadata.bodyOffset).replace(/[^\r\n]/g, " ") +
     input.raw.slice(metadata.bodyOffset);
-  const sectionNodes: LocatedNode[] = [];
-  const events = activeMarkdownNodes(source, documentType === "spec" ? sectionNodes : undefined);
+  const events = activeMarkdownNodes(source);
   const headings = events.filter((n) => n.type === "heading");
   const h1 = headings.filter((n) => n.depth === 1);
   if (h1.length !== 1 || !plain(h1[0]).trim()) {
@@ -100,7 +99,7 @@ export function parseDocumentBody(
 
   let section = "";
   let wave: Wave | null = null;
-  const relationTargets = new Map<number, { key: string; owner: string }>();
+  const relationTargets = new Map<number, Pick<Reference, "key" | "owner" | "operation">>();
   const containers: LocatedNode[] = [];
   let headingOwner: string | null = null;
   let step: LocatedNode | null = null;
@@ -191,9 +190,20 @@ export function parseDocumentBody(
       while (containers.length && containers.at(-1)!.position.end.offset <= offset) {
         containers.pop();
       }
+
       const parent = containers.at(-1);
       containers.push(node);
       const owner = parent && parent === step ? stepId : !parent ? headingOwner : null;
+      const changes = /^(?:[-+*]|\d+[.)])\s+Changes\s*(:|$)/.exec(firstLine);
+      if (changes && (changes[1] || node.children[1]?.type === "list")) {
+        const validOwner =
+          !parent &&
+          documentType === "spec" &&
+          section === "Requirements" &&
+          headingOwner?.startsWith("R-");
+        readChanges(node, source, validOwner ? headingOwner : null, relationTargets, diagnostics);
+      }
+
       const field = /^- (Covers|Depends on):\s*$/.exec(firstLine);
       if (field && (owner || !parent)) {
         for (const child of node.children) {
@@ -354,24 +364,15 @@ export function parseDocumentBody(
     }
   }
 
-  const deltas =
-    documentType === "spec"
-      ? readRequirementDeltas(input, sectionNodes)
-      : { value: [], references: [], diagnostics: [] };
-
   return {
     value: {
       title: h1[0] ? plain(h1[0]) : "",
       sections,
       locals,
       criteria,
-      references: [
-        ...references.map((ref) => ({ ...ref, ...relationTargets.get(ref.offset) })),
-        ...deltas.references,
-      ],
+      references: references.map((ref) => ({ ...ref, ...relationTargets.get(ref.offset) })),
       openSteps,
-      deltas: deltas.value,
     },
-    diagnostics: [...diagnostics.items, ...deltas.diagnostics],
+    diagnostics: diagnostics.items,
   };
 }

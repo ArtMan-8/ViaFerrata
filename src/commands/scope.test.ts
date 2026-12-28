@@ -13,7 +13,7 @@ import { checkScope } from "./scope.ts";
 
 const id = "change-000042";
 const directory = `docs/changes/${id}`;
-const scopeFile = `.viaferrata/changes/${id}/scope.yaml`;
+const conditionsFile = `.viaferrata/changes/${id}/conditions.yaml`;
 const sorted = ["src/deep/**", "src/Flat/*", "src/feature.*", "README.md", "readme.md"];
 
 async function fixture(t: TestContext, profile = "lite", recorded = true, documentsRoot = "docs") {
@@ -40,11 +40,11 @@ async function fixture(t: TestContext, profile = "lite", recorded = true, docume
   const base = git("rev-parse", "HEAD");
   const cli = (...args: string[]) => run(["scope", id, ...args], root);
   const inputs = async (masks: string[], checks = ["unit", "lint"]) => {
-    await write(root, scopeFile, JSON.stringify({ scope: masks }));
+    await write(root, conditionsFile, JSON.stringify({ scope: masks, completion_checks: checks }));
     await write(
       root,
       `${documentsRoot}/changes/${id}/spec.md`,
-      `---\nid: "${id}/spec"\n---\n## Definition of Done\n\n~~~yaml\ncompletion_checks: ${JSON.stringify(checks)}\n~~~\n`,
+      `---\nid: "${id}/spec"\n---\n## Definition of Done\n\nГотово.\n`,
     );
   };
   const record = (digest: string, revision = base) =>
@@ -65,15 +65,15 @@ void test("scope uses one tree order for hashing and requires an explicit accept
   const { root, cli, inputs, record, approval, approve, digest } = await fixture(t, "strict");
   assert.equal(digest, createHash("sha256").update(JSON.stringify(sorted)).digest("hex"));
   await inputs(sorted.toReversed());
-  const before = await fs.readFile(path.join(root, scopeFile));
+  const before = await fs.readFile(path.join(root, conditionsFile));
   assert.equal(cli("--digest").stdout, digest + "\n");
   assert.equal(cli("--check").status, 0);
-  assert.deepEqual(await fs.readFile(path.join(root, scopeFile)), before);
+  assert.deepEqual(await fs.readFile(path.join(root, conditionsFile)), before);
   await inputs([...sorted, "extra.*"]);
   await write(root, "extra.ts", "new");
   assert.match(
     cli("--check").stderr,
-    /Контрольная сумма масок из scope\.yaml.*approval\.yaml.*Сверьте.*до повторной записи/,
+    /Контрольная сумма масок из conditions\.yaml.*approval\.yaml.*Сверьте.*до повторной записи/,
   );
   const updated = cli("--digest").stdout.trim();
   await approve(updated);
@@ -88,21 +88,33 @@ void test("scope uses one tree order for hashing and requires an explicit accept
   }
 });
 
-void test("all scope modes reject missing or invalid local masks without writing", async (t) => {
+void test("all scope modes reject missing or invalid local conditions without writing", async (t) => {
   const { root, base } = await fixture(t, "lite", false);
-  const file = path.join(root, scopeFile);
+  const file = path.join(root, conditionsFile);
   await fs.rename(file, file + ".saved");
+  await write(root, `.viaferrata/changes/${id}/scope.yaml`, "scope: []\n");
+  await fs.appendFile(
+    path.join(root, directory, "spec.md"),
+    "\n```yaml\ncompletion_checks: []\n```\n",
+  );
   for (const [body, code] of [
     [undefined, "E_DOCUMENT_NOT_FOUND"],
     ["{}", "E_FIELD"],
-    ["scope: []\nextra: true", "E_FIELD"],
+    ["scope: []", "E_FIELD"],
+    ["completion_checks: []", "E_FIELD"],
+    ["scope: []\ncompletion_checks: []\nextra: true", "E_FIELD"],
+    ["scope: []\ncompletion_checks: null", "E_FIELD"],
+    ["scope: []\ncompletion_checks: test", "E_FIELD"],
+    ["scope: []\ncompletion_checks: [false]", "E_FIELD"],
+    ["scope: []\ncompletion_checks: ['  ']", "E_FIELD"],
+    ["scope: []\ncompletion_checks: [a, a]", "E_FIELD"],
     ["scope: [", "E_YAML"],
     ["scope: []\nscope: []", "E_YAML"],
-    ["scope: null", "E_FIELD"],
-    ["scope: [false]", "E_FIELD"],
-    ["scope: &m [*m]", "E_FIELD"],
-    ["scope: ['  ']", "E_FIELD"],
-    ["scope: [../bad]", "E_FIELD"],
+    ["scope: null\ncompletion_checks: []", "E_FIELD"],
+    ["scope: [false]\ncompletion_checks: []", "E_FIELD"],
+    ["scope: &m [*m]\ncompletion_checks: []", "E_FIELD"],
+    ["scope: ['  ']\ncompletion_checks: []", "E_FIELD"],
+    ["scope: [../bad]\ncompletion_checks: []", "E_FIELD"],
     [Buffer.from([0xff]), "E_IO"],
     [null, "E_UNSUPPORTED"],
   ] as const) {
@@ -110,13 +122,13 @@ void test("all scope modes reject missing or invalid local masks without writing
       await fs.rename(file, file + ".invalid");
       await fs.symlink(file + ".saved", file);
     } else if (body !== undefined) {
-      await write(root, scopeFile, body);
+      await write(root, conditionsFile, body);
     }
     const before = await snapshot(root);
     for (const args of [["--digest"], ["--check"], ["--record"], ["--recover", base]]) {
       const result = await runMocked(t, ["scope", id, ...args], root);
       assert.equal(result.status, 2, result.stderr);
-      assert.ok(result.stderr.includes(scopeFile + ":1:1 " + code), result.stderr);
+      assert.ok(result.stderr.includes(conditionsFile + ":1:1 " + code), result.stderr);
     }
     assert.deepEqual(await snapshot(root), before);
   }
@@ -124,7 +136,7 @@ void test("all scope modes reject missing or invalid local masks without writing
 
 void test("explicit empty scope allows only working documents and survives recovery", async (t) => {
   const { root, inputs, cli, base } = await fixture(t, "strict", false);
-  await inputs([]);
+  await inputs([], []);
   const digest = cli("--digest").stdout.trim();
   assert.equal(digest, createHash("sha256").update("[]").digest("hex"));
   assert.equal(cli("--record").status, 0);
@@ -299,7 +311,7 @@ void test("scope requires the addressed file and preserves the reason for invali
   await write(root, directory + "/spec.md", `---\nid: ${id}/plan\n---\n`);
   assert.match(invoke("--digest").stderr, /E_LOCATION: \[document-location\]/);
   await write(root, directory + "/spec.md", `---\nid: ${id}/spec\n---\n`);
-  await write(root, scopeFile, "scope: []\n");
+  await write(root, conditionsFile, "scope: []\ncompletion_checks: []\n");
   const noApproval = invoke("--check");
   assert.equal(noApproval.status, 2);
   assert.match(noApproval.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
@@ -311,7 +323,7 @@ void test("scope requires the addressed file and preserves the reason for invali
   await write(
     root,
     directory + "/spec.md",
-    `---\nid: ${id}/spec\n---\n## Definition of Done\n\n~~~yaml\ncompletion_checks: []\n~~~\n`,
+    `---\nid: ${id}/spec\n---\n## Definition of Done\n\nГотово.\n`,
   );
   assert.match(invoke("--record").stderr, /E_IO.*HEAD/);
 });
@@ -332,7 +344,7 @@ void test("record creates approval, preserves an unchanged file, and retains the
     createHash("sha256").update(JSON.stringify(sortedChecks)).digest("hex");
 
   assert.match(record(), /создан/);
-  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "scope.yaml"]);
+  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "conditions.yaml"]);
   assert.deepEqual(parse(await read()), {
     scope_check: { base, digest },
     completion_digest: sum(["lint", "unit"]),
@@ -365,7 +377,7 @@ void test("record creates approval, preserves an unchanged file, and retains the
   assert.match(await read(), /решение владельца/);
   assert.equal((await fs.stat(file)).mode & 0o777, 0o640);
   assert.equal(cli("--check").status, 0);
-  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "scope.yaml"]);
+  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "conditions.yaml"]);
   await inputs(sorted, ["build"]);
   assert.match(record(), /Изменена сумма: scope\./);
   await inputs(sorted);
@@ -433,7 +445,7 @@ void test("record detects a concurrent edit and cleans the temporary file on wri
     await assert.rejects(checkScope(config, id, "record"), { code: "E_IO", message: /no space/ });
     assert.equal(await fs.readFile(file, "utf8"), original);
   });
-  for (const target of [path.join(root, directory, "spec.md"), path.join(root, scopeFile)]) {
+  for (const target of [path.join(root, directory, "spec.md"), path.join(root, conditionsFile)]) {
     await t.test("record rejects changes to " + path.basename(target), async (subtest) => {
       const open = fs.open;
       subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
@@ -453,7 +465,7 @@ void test("record detects a concurrent edit and cleans the temporary file on wri
     await assert.rejects(checkScope(config, id, "record"), { code: "E_CONFLICT" });
     assert.equal(await fs.readFile(file, "utf8"), original + "# concurrent edit\n");
   });
-  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "scope.yaml"]);
+  assert.deepEqual((await fs.readdir(dir)).sort(), ["approval.yaml", "conditions.yaml"]);
 });
 
 void test("recover restores both digests at the explicit base before checking paths", async (t) => {
@@ -532,7 +544,11 @@ void test("recover preserves concurrent changes to both inputs and approval", as
   const { root, base } = await fixture(t, "lite", false);
   const config = await loadConfig(root);
   const file = path.join(root, ".viaferrata/changes", id, "approval.yaml");
-  for (const target of [path.join(root, directory, "spec.md"), path.join(root, scopeFile), file]) {
+  for (const target of [
+    path.join(root, directory, "spec.md"),
+    path.join(root, conditionsFile),
+    file,
+  ]) {
     await t.test(path.basename(target), async (subtest) => {
       const open = fs.open;
       subtest.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
@@ -542,7 +558,7 @@ void test("recover preserves concurrent changes to both inputs and approval", as
       await assert.rejects(checkScope(config, id, { recover: base }), { code: "E_CONFLICT" });
       assert.deepEqual(
         (await fs.readdir(path.dirname(file))).sort(),
-        target === file ? ["approval.yaml", "scope.yaml"] : ["scope.yaml"],
+        target === file ? ["approval.yaml", "conditions.yaml"] : ["conditions.yaml"],
       );
       assert.match(await fs.readFile(target, "utf8"), /# concurrent edit/);
     });

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { completionChecks } from "../commands/completion-checks.ts";
 import { createDraft } from "../commands/new.ts";
 import { validateProject } from "../commands/validate.ts";
 import { loadConfig } from "../config.ts";
@@ -43,11 +42,11 @@ void test("all six generated forms retain their structure and links after fillin
     assert.match(raw, /^# guidance:/m, file);
     assert.match(raw, /<!-- guidance:/, file);
     assert.doesNotMatch(raw, /\{\{/);
-    // Keep optional sections, but remove author guidance and the inactive delta example.
+    // Keep optional sections, but remove author guidance and the inactive Changes example.
     const text = raw
       .replace(/^# (?:optional|guidance):[\s\S]*?(?=^---$)/m, "")
       .replace(/^[ \t]*<!--.*-->\n/gm, "")
-      .replace(/^````markdown\n[\s\S]*?^````\n/m, "")
+      .replace(/^(`{3,})markdown\n[\s\S]*?^\1\n/m, "")
       .replace(/TODO\(VF\):[^\n]*/g, "Условие тестового примера.");
     await write(root, file, text);
   }
@@ -58,7 +57,7 @@ void test("all six generated forms retain their structure and links after fillin
   for (const result of [draft, filled]) {
     const spec = result.index.documents.get(change + "spec");
     assert(spec?.metadata);
-    assert.deepEqual(completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file), []);
+    assert.doesNotMatch(spec.raw.slice(spec.metadata.bodyOffset), /```yaml|completion_checks/);
     assert.deepEqual(spec.body?.locals, new Set(["R-1", "S-1", "DOD-1"]));
     assert.deepEqual(
       new Set(result.incoming.get(change + "spec/R-1")),

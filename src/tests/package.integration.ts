@@ -80,9 +80,9 @@ void test(
       const endDate = new Date().toISOString().slice(0, 10);
       assert.equal(report.includes("completion_checks"), type === "change");
       if (type === "change") {
-        const masks = `.viaferrata/changes/${id}/scope.yaml`;
+        const masks = `.viaferrata/changes/${id}/conditions.yaml`;
         assert.ok(report.includes(masks));
-        await write(custom, masks, "scope: []\n");
+        await write(custom, masks, "scope: []\ncompletion_checks: []\n");
         assert.equal(
           command(executable, ["scope", id, "--digest"], custom).trim(),
           "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -96,8 +96,8 @@ void test(
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
         const draft = await fs.readFile(path.join(custom, "project/docs", dir, relative), "utf8");
         if (form === "spec") {
-          assert.doesNotMatch(draft, /\bscope\b/i);
-          assert.match(draft, /## Change Boundaries[\s\S]*completion_checks:/);
+          assert.doesNotMatch(draft, /\bscope\b|completion_checks|```yaml/i);
+          assert.match(draft, /## Change Boundaries[\s\S]*## Definition of Done/);
         }
         const date = /^created: "(\d{4}-\d{2}-\d{2})"$/m.exec(draft)?.[1];
         assert.ok(date && (date === startDate || date === endDate));
@@ -237,7 +237,11 @@ void test(
     for (const arg of ["change-000002", "--stdin"]) {
       assert.match(run(["summary", arg], consumerCwd, movedExecutable).stderr, /E_CLI_SYNTAX/);
     }
-    await write(target, ".viaferrata/changes/change-000002/scope.yaml", "scope: []\n");
+    await write(
+      target,
+      ".viaferrata/changes/change-000002/conditions.yaml",
+      "scope: []\ncompletion_checks: []\n",
+    );
     const digest = command(
       movedExecutable,
       ["scope", "change-000002", "--digest"],
@@ -293,28 +297,24 @@ void test(
             .replace("- [ ] P-1", "- [x] P-1"),
         );
       }
-      await edit(
-        projectRoot,
-        bundle + "spec.md",
-        (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n",
-      );
       if (profile === "lite") {
         const removal = [
           "## Requirements",
           "",
           "### R-1: Заголовок",
           "",
-          "```yaml",
-          "operation: remove",
-          "changes: srs-000007/R-1",
-          "before: CSV содержит колонки id,name и строку заголовка даже при отсутствии записей.",
-          "```",
+          "- Changes:",
+          "  - remove [srs-000007/R-2]",
         ].join("\n");
         await edit(projectRoot, bundle + "spec.md", (s) =>
           s.replace("status:", "srs:\n  - srs-000007\nstatus:").replace("## Requirements", removal),
         );
       }
-      await write(projectRoot, local + "scope.yaml", "scope: [src/export.js]\n");
+      await write(
+        projectRoot,
+        local + "conditions.yaml",
+        "scope: [src/export.js]\ncompletion_checks: [test]\n",
+      );
       command(movedExecutable, ["scope", id, "--record"], projectRoot);
       const record = {
         subject: "test",
@@ -343,12 +343,18 @@ void test(
         );
       }
       assert.match(command(movedExecutable, ["complete", id], projectRoot), /completed/);
-      const masks = path.join(projectRoot, local, "scope.yaml");
+      const masks = path.join(projectRoot, local, "conditions.yaml");
       await fs.rename(masks, masks + ".saved");
-      assert.match(
-        command(movedExecutable, ["complete", id, "--check-deltas"], projectRoot),
-        profile === "lite" ? /R-1 remove srs-000007\/R-1 — найдено/ : /Нет дельт modify или remove/,
-      );
+      const obsolete = run(["complete", id, "--check-deltas"], projectRoot, movedExecutable);
+      assert.equal(obsolete.status, 2);
+      assert.match(obsolete.stderr, /E_CLI_COMMAND_USAGE/);
+      if (profile === "lite") {
+        assert.match(
+          command(movedExecutable, ["current", "srs-000007/R-2"], projectRoot),
+          /change-000042\/spec\/R-1 \(completed\) — remove/,
+        );
+      }
+
       assert.deepEqual((await fs.readdir(path.join(projectRoot, bundle))).sort(), [
         "intent.md",
         "plan.md",
@@ -434,12 +440,8 @@ async function verifyLaunchModes(temp: string, tarball: string) {
     }
     const templates = help.match(/^Руководство форм: (.+)$/m)?.[1];
     assert(templates, help);
-    const check = "vf complete change-NNNNNN --check-deltas";
-    assert(help.includes(check));
-    const section = (await fs.readFile(templates, "utf8"))
-      .split("### Подтверждение дельт\n")[1]
-      ?.split("\n##")[0];
-    assert(section?.includes(check));
+    assert(!help.includes("--check-deltas"));
+    assert((await fs.readFile(templates, "utf8")).includes("Changes"));
     ok(["init", target, "--profile", "lite"], temp);
     const connected = await snapshot(target);
     ok(["init", target], temp);

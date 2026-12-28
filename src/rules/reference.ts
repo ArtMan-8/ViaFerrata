@@ -7,11 +7,11 @@ export const referenceRules = {
   duplicateExternalUrl: { id: "duplicate-external-url", code: "W_FORM" },
   referenceAddress: { id: "reference-address", code: "E_REFERENCE_SYNTAX" },
   referenceType: { id: "reference-type", code: "E_FIELD" },
-  srsDeltaCoverage: { id: "srs-delta-coverage", code: "W_FORM" },
+  changesSyntax: { id: "changes-syntax", code: "E_REFERENCE_SYNTAX" },
+  srsChangesCoverage: { id: "srs-changes-coverage", code: "W_FORM" },
   relationType: { id: "relation-type", code: "E_FIELD" },
   relationSelf: { id: "relation-self", code: "E_FIELD" },
   relationCycle: { id: "relation-cycle", code: "E_FIELD" },
   referenceTarget: { id: "reference-target", code: "E_REFERENCE_TARGET" },
-  historicalRevision: { id: "historical-revision", code: "W_HISTORICAL_REVISION" },
   activeReferenceTarget: { id: "active-reference-target", code: "W_ARCHIVE_REFERENCE" },
 } as const satisfies RuleGroup;

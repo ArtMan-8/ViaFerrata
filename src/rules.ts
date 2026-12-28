@@ -2,7 +2,6 @@ import { archiveRules } from "./rules/archive.ts";
 import { bundleRules } from "./rules/bundle.ts";
 import { configRules } from "./rules/config.ts";
 import { coverageRules } from "./rules/coverage.ts";
-import { deltaRules } from "./rules/delta.ts";
 import { identityRules } from "./rules/identity.ts";
 import { metadataRules } from "./rules/metadata.ts";
 import { referenceRules } from "./rules/reference.ts";
@@ -44,25 +43,22 @@ export const coreRules = [
   structureRules.waveExecution,
   structureRules.waveSteps,
   bundleRules.completeChange,
-  deltaRules.requirementDelta,
-  deltaRules.deltaConflict,
   referenceRules.referenceList,
   referenceRules.referenceListStyle,
   referenceRules.externalUrl,
   referenceRules.duplicateExternalUrl,
   referenceRules.referenceAddress,
   referenceRules.referenceType,
-  referenceRules.srsDeltaCoverage,
+  referenceRules.changesSyntax,
+  referenceRules.srsChangesCoverage,
   referenceRules.relationType,
   referenceRules.relationSelf,
   referenceRules.relationCycle,
   referenceRules.referenceTarget,
-  referenceRules.historicalRevision,
   referenceRules.activeReferenceTarget,
   archiveRules.archiveChangeLocation,
   archiveRules.archiveChangeExecution,
   archiveRules.archiveDocumentState,
-  archiveRules.pendingSynchronization,
 ] as const;
 
 export const strictRules = [

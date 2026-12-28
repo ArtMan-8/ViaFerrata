@@ -83,18 +83,24 @@ function cycles(graph: ReadonlyMap<string, Edge[]>): Diagnostic[] {
 export interface IncomingRelation {
   source: string;
   kind: string;
+  operation?: Reference["operation"];
 }
 
 export function indexRelations(documents: readonly ParsedDocument[]) {
   const incoming = new Map<string, IncomingRelation[]>();
-  function addIncoming(target: string, source: string, kind: string) {
+  function addIncoming(
+    target: string,
+    source: string,
+    kind: string,
+    operation?: Reference["operation"],
+  ) {
     const edges = incoming.get(target) ?? [];
     // A partial archive move can leave two files with the same Intent ID.
     if (kind === "issue" && edges.some((edge) => edge.source === source)) {
       return;
     }
 
-    edges.push({ source, kind });
+    edges.push(operation ? { source, kind, operation } : { source, kind });
     incoming.set(target, edges);
   }
 
@@ -155,7 +161,7 @@ export function indexRelations(documents: readonly ParsedDocument[]) {
         continue;
       }
 
-      addIncoming(ref.value, source, ref.key);
+      addIncoming(ref.value, source, ref.key, ref.operation);
       if (ref.key === "Depends on" || ref.key === "supersedes") {
         const graph = ref.key === "Depends on" ? dependencies : replacements;
         const edges = graph.get(source) ?? [];
