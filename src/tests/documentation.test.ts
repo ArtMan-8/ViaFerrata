@@ -34,7 +34,7 @@ void test("repository documentation links resolve within this repository", async
   for (const directory of ["docs", "instructions", "skills", "templates", "viaferrata"]) {
     await walk(directory);
   }
-  await assertLocalLinks(repo, files);
+  await assertLocalLinks(repo, files, "https://github.com/ArtMan-8/ViaFerrata/blob/trunk/");
 });
 
 void test("rule catalogue lists each public rule once", async () => {

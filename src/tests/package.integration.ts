@@ -347,8 +347,6 @@ void test(
         );
       }
       assert.match(command(movedExecutable, ["complete", id], projectRoot), /completed/);
-      const masks = path.join(projectRoot, local, "conditions.yaml");
-      await fs.rename(masks, masks + ".saved");
       const obsolete = run(["complete", id, "--check-deltas"], projectRoot, movedExecutable);
       assert.equal(obsolete.status, 2);
       assert.match(obsolete.stderr, /E_CLI_COMMAND_USAGE/);

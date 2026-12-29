@@ -86,6 +86,16 @@ void test("complete counts open and closed steps even with extra spacing before 
   assert.equal(closed.status, 0, closed.text);
 });
 
+void test("complete rejects a Plan without steps even in lite", async (t) => {
+  const { root, plan, cli } = await fixture(t, lite);
+  const empty = plan.split("- [x] P-1")[0];
+  await write(root, planPath, empty);
+  const result = cli();
+  assert.equal(result.status, 2, result.text);
+  assert.match(result.stderr, /E_COMPLETION_BLOCKED: В Plan отсутствуют шаги/);
+  assert.equal(await fs.readFile(path.join(root, planPath), "utf8"), empty);
+});
+
 void test("complete distinguishes a blocked Plan from rejected check results", async (t) => {
   const { root, plan } = await fixture(t);
   const failurePrefix = results + ":1:1 E_COMPLETION_BLOCKED: ";

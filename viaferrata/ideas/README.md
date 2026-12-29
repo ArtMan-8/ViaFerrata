@@ -5,9 +5,3 @@
 [Правила и единый шаблон](../../instructions/ideas.md) описывают запись, поиск связанных идей и переход к работе.
 
 В этом репозитории Markdown проверяет `npm run lint`, локальные ссылки — `node --test src/tests/documentation.test.ts`. Каталог идей находится вне области проверки `vf validate`.
-
-## Навигация
-
-- [Автоматическое ревью и заметки](automatic-review-notes.md).
-- [CLI, skills и агенты](cli-skills-agents.md).
-- [Автоматизация выпуска](release-automation.md).

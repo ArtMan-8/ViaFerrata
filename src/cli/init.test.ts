@@ -62,7 +62,9 @@ void test("only init upgrades the navigation block and preserves surrounding byt
   const before = await snapshot(root);
   assert.equal(run(["--help"], root).status, 0);
   assert.deepEqual(await snapshot(root), before);
-  assert.equal(run(init, root).status, 0);
+  const result = run(init, root);
+  assert.equal(result.status, 0, result.text);
+  assert.match(result.stdout, /AGENTS\.md: заменён блок ViaFerrata/);
   const agents = await fs.readFile(path.join(root, "AGENTS.md"), "utf8");
   assert(agents.startsWith(prefix) && agents.endsWith(suffix));
   assert.match(agents, /закрепил версию.*вместо `latest`/);
@@ -216,7 +218,9 @@ for (const eol of ["\n", "\r\n"]) {
     await write(root, ".gitignore", ignorePrefix);
     await write(root, "README.md", "README\n");
     const readme = (await snapshot(root))["README.md"];
-    assert.equal(run(init, root).status, 0);
+    const result = run(init, root);
+    assert.equal(result.status, 0, result.text);
+    assert.match(result.stdout, /AGENTS\.md: дополнен/);
     const agentsFile = path.join(root, "AGENTS.md");
     const agents = await fs.readFile(agentsFile, "utf8");
     assert(agents.startsWith(agentPrefix + eol));
