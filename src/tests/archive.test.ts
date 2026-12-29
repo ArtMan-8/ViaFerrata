@@ -1069,12 +1069,15 @@ for (const [field, value, code] of [
     const open = fs.open;
     t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
       const handle = await open(...args);
-      if (String(args[0]).includes(".complete-")) {
+      if (String(args[0]).includes(".vf-complete-")) {
         const writeFile = handle.writeFile.bind(handle);
-        t.mock.method(handle, "writeFile", (text: string) =>
-          writeFile(text.replace(new RegExp(field + ": [^\\r\\n]+"), field + ": " + value)),
+        t.mock.method(handle, "writeFile", (bytes: Buffer) =>
+          writeFile(
+            bytes.toString().replace(new RegExp(field + ": [^\\r\\n]+"), field + ": " + value),
+          ),
         );
       }
+
       return handle;
     });
     const result = await runMocked(t, ["complete", change], root);

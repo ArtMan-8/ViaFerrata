@@ -231,32 +231,33 @@ export function parseDocumentBody(
         }
       }
 
-      if (/^- \[[ x]\] P-/.test(firstLine)) {
-        const m = /^- \[[ x]\] (P-[1-9]\d*):\s+\S/.exec(firstLine);
-        if (!m) {
+      const declaration = /^- \[([ x])\]([ \t]+)(P-[1-9]\d*):\s+\S/.exec(firstLine);
+      if (declaration) {
+        const [, mark, spacing, id] = declaration;
+        if (spacing !== " ") {
           diagnostics.add(
             structureRules.stepDeclaration,
-            "Некорректный P-ID или пустой шаг; исправьте объявление.",
+            "Между флажком и ID шага нужен один пробел.",
+            offset,
+          );
+        }
+
+        declare(id, node, "P");
+        if (mark === " ") {
+          openSteps.push(id);
+        }
+
+        if (!wave) {
+          diagnostics.add(
+            structureRules.stepWave,
+            "Шаг должен находиться в волне W; добавьте волну.",
             offset,
           );
         } else {
-          declare(m[1], node, "P");
-          if (firstLine.startsWith("- [ ]")) {
-            openSteps.push(m[1]);
-          }
-
-          if (!wave) {
-            diagnostics.add(
-              structureRules.stepWave,
-              "Шаг должен находиться в волне W; добавьте волну.",
-              offset,
-            );
-          } else {
-            wave.count++;
-            if (documentType === "plan" && section === "Steps") {
-              stepId = m[1];
-              step = node;
-            }
+          wave.count++;
+          if (documentType === "plan" && section === "Steps") {
+            stepId = id;
+            step = node;
           }
         }
       } else if (/^(?:[-+*]|\d+[.)])\s+(?:\[[^\]]*\]\s+)?P-/.test(firstLine)) {

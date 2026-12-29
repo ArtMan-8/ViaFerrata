@@ -14,7 +14,7 @@ import { checkScope } from "./scope.ts";
 const id = "change-000042";
 const directory = `docs/changes/${id}`;
 const conditionsFile = `.viaferrata/changes/${id}/conditions.yaml`;
-const sorted = ["src/deep/**", "src/Flat/*", "src/feature.*", "README.md", "readme.md"];
+const sorted = ["src/deep/**", "src/Flat/*.ts", "src/feature.*", "README.md", "readme.md"];
 
 async function fixture(t: TestContext, profile = "lite", recorded = true, documentsRoot = "docs") {
   const root = await temporary(t);
@@ -213,7 +213,7 @@ void test("scope names every Git layer, including opposite edits and both rename
   const { root, cli, git } = await fixture(t);
   await write(root, "src/feature.test.ts", "test");
   await write(root, "src/deep/nested/.dot", "ok");
-  await write(root, "src/Flat/.new", "ok");
+  await write(root, "src/Flat/.new.ts", "ok");
   await write(root, "untracked.ignored", "ignored");
   const ok = cli("--check");
   assert.equal(ok.status, 0, ok.text);
@@ -248,25 +248,20 @@ void test("scope names every Git layer, including opposite edits and both rename
   git("mv", "outside", "src/feature.moved");
   git("mv", "src/feature.ts", "other-end");
   await write(root, "tracked.ignored", "changed");
-  for (const name of [
+  const outside = [
     "src/Feature.ts",
-    "src/Flat/nested/new",
+    "src/Flat/.new.md",
+    "src/Flat/nested/new.ts",
     "src/sibling.ts",
     "a b\nc",
     directory + "/notes.md",
     "docs/changes/change-000043/spec.md",
-  ]) {
+  ];
+  for (const name of outside) {
     await write(root, name, "new");
   }
   const out = await rejected();
-  for (const name of [
-    "src/Feature.ts",
-    "src/Flat/nested/new",
-    "src/sibling.ts",
-    "a b\nc",
-    directory + "/notes.md",
-    "docs/changes/change-000043/spec.md",
-  ]) {
+  for (const name of outside) {
     assert(
       out.stderr.includes("untracked: " + JSON.stringify(name) + " — путь вне scope."),
       out.text,
@@ -280,6 +275,13 @@ void test("scope names every Git layer, including opposite edits and both rename
 
 void test("scope rejects unsupported object types, conflicts and an unrelated base", async (t) => {
   const { root, cli, git, base, approve, digest } = await fixture(t);
+  for (const flag of ["assume-unchanged", "skip-worktree"]) {
+    git("update-index", "--" + flag, "src/feature.ts");
+    const hidden = cli("--check");
+    assert.equal(hidden.status, 2, hidden.text);
+    assert.match(hidden.stderr, /E_UNSUPPORTED.*src\/feature\.ts/);
+    git("update-index", "--no-" + flag, "src/feature.ts");
+  }
   await fs.symlink("missing", path.join(root, "src/feature.link"));
   assert.match(cli("--check").stderr, /untracked: "src\/feature.link" — неподдерживаемый/);
   git("add", "src/feature.link");
