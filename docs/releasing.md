@@ -68,7 +68,7 @@ git push origin "refs/tags/v<версия>"
 
 В [форме GitHub Release](https://github.com/ArtMan-8/ViaFerrata/releases/new) выберите отправленный тег и укажите заголовок `ViaFerrata <версия>`. Для создания релиза через авторизованный GitHub CLI используйте `gh release create "v<версия>" --verify-tag --title "ViaFerrata <версия>"`.
 
-Подготовьте описание по разделу CHANGELOG для этой версии. Если изменился публичный интерфейс, укажите, как перейти с предыдущей версии. Добавьте ссылки:
+Подготовьте описание по разделу CHANGELOG для этой версии. Отметьте изменения публичного интерфейса и их последствия для пользователей. Включите две ссылки.
 
 - npm: `https://www.npmjs.com/package/viaferrata/v/<версия>`.
 - CHANGELOG: `https://github.com/ArtMan-8/ViaFerrata/blob/v<версия>/CHANGELOG.md`.

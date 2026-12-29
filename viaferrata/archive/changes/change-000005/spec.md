@@ -1,6 +1,5 @@
 ---
 id: "change-000005/spec"
-status: approved
 scope:
   - "docs/**"
   - "instructions/**"

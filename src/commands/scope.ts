@@ -31,10 +31,10 @@ function treeOrder(left: string, right: string) {
 
 function scopePatterns({ data, file }: ChangeInput): string[] {
   const value = data.scope;
-  if (Object.keys(data).length !== 1 || !Array.isArray(value)) {
+  if (Object.keys(data).length !== 2 || !Array.isArray(value)) {
     throw new CommandError(
       "E_FIELD",
-      "Укажите только поле scope со списком масок. Если дополнительных путей нет, укажите scope: [].",
+      "Укажите ровно два списка — scope и completion_checks. Если дополнительных путей нет, укажите scope: [].",
       file,
     );
   }
@@ -121,8 +121,8 @@ async function readSpec(directory: string, change: string) {
   const bytes = await readInputBytes(file, `Запрошенный документ ${change}/spec не найден.`);
   try {
     const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const metadata = requireDocumentIdentity({ file, raw }, change + "/spec");
-    return { file, raw, metadata, bytes };
+    requireDocumentIdentity({ file, raw }, change + "/spec");
+    return { file, bytes };
   } catch (error) {
     if (errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") {
       throw new CommandError("E_IO", errorMessage(error), file);
@@ -135,10 +135,11 @@ async function readSpec(directory: string, change: string) {
 async function readScope(config: Config, change: string) {
   const directory = path.join(config.directories.changes, change);
   const spec = await readSpec(directory, change);
-  const scope = await readChangeInput(config.root, change, "scope");
-  const masks = scopePatterns(scope);
+  const conditions = await readChangeInput(config.root, change, "conditions");
+  const masks = scopePatterns(conditions);
+  const checks = completionChecks(conditions);
   const digest = createHash("sha256").update(JSON.stringify(masks)).digest("hex");
-  return { directory, spec, scope, masks, digest };
+  return { directory, spec, conditions, masks, digest, checks };
 }
 
 export async function checkScope(
@@ -150,19 +151,18 @@ export async function checkScope(
     return (await checkAcceptedScope(config, change)).message;
   }
 
-  const { spec, scope, digest } = await readScope(config, change);
+  const { spec, conditions, digest, checks } = await readScope(config, change);
   if (mode === "digest") {
     return digest;
   }
 
-  const checks = completionChecks(spec.raw.slice(spec.metadata.bodyOffset), spec.file);
   return recordApproval(
     config.root,
     change,
     digest,
     completionDigest(checks),
     async () => {
-      for (const { file, bytes } of [spec, scope]) {
+      for (const { file, bytes } of [spec, conditions]) {
         const current = await readInputBytes(file, "Входной файл исчез во время записи.");
         if (!current.equals(bytes)) {
           throw new CommandError(
@@ -178,14 +178,14 @@ export async function checkScope(
 }
 
 export async function checkAcceptedScope(config: Config, change: string, accepted?: ChangeInput) {
-  const { directory, masks, digest } = await readScope(config, change);
+  const { directory, masks, digest, checks } = await readScope(config, change);
   const input = accepted ?? (await readChangeInput(config.root, change, "approval"));
   const scope = input.data.scope_check;
   const { base, digest: acceptedDigest } = readScopeCheck(scope, input.file);
   if (acceptedDigest !== digest) {
     throw new CommandError(
       "E_SCOPE",
-      "Контрольная сумма масок из scope.yaml не совпадает с суммой в approval.yaml. Сверьте маски с принятым решением до повторной записи.",
+      "Контрольная сумма масок из conditions.yaml не совпадает с суммой в approval.yaml. Сверьте маски с принятым решением до повторной записи.",
       input.file,
     );
   }
@@ -198,5 +198,5 @@ export async function checkAcceptedScope(config: Config, change: string, accepte
     return own.has(name) || patterns.some((mask) => matches(mask, parts));
   });
 
-  return { base, message };
+  return { base, message, checks };
 }

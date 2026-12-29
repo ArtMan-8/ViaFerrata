@@ -1,6 +1,5 @@
 ---
 id: "change-000028/intent"
-status: approved
 created: "2026-12-17"
 updated: "2026-12-17"
 ---

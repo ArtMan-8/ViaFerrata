@@ -24,3 +24,42 @@ void test("identity extraction accepts incomplete fields while full metadata val
     assert.equal(result.diagnostics.length, 1);
   }
 });
+
+for (const [id, allowed] of [
+  ["change-000001/intent", []],
+  ["change-000001/spec", []],
+  ["change-000001/plan", ["draft", "approved", "in_progress", "blocked", "completed"]],
+  ["srs-000001", ["draft", "approved"]],
+  ["adr-000001", ["draft", "approved"]],
+  ["research-000001", ["draft", "completed"]],
+] as const) {
+  void test(`state-fields checks presence and scalar status for ${id}`, () => {
+    const check = (fields: string) =>
+      parseDocumentMetadata({
+        file: id + ".md",
+        raw: `---\nid: ${id}\ncreated: "2026-11-10"\nupdated: "2026-11-10"\n${fields}---\n# Экспорт\n`,
+      }).diagnostics.map((d) => [d.ruleId, d.code]);
+    const warning = [["state-fields", "W_FORM"]];
+    assert.deepEqual(check(""), allowed.length ? warning : []);
+    for (const status of [
+      "draft",
+      "approved",
+      "in_progress",
+      "blocked",
+      "completed",
+      "superseded",
+      "cancelled",
+      "null",
+      "[draft]",
+    ]) {
+      assert.deepEqual(
+        check(`status: ${status}\n`),
+        (allowed as readonly string[]).includes(status) ? [] : warning,
+        status,
+      );
+    }
+    const valid = allowed.length ? `status: ${allowed[0]}\n` : "";
+    assert.deepEqual(check(valid + "execution: null\n"), warning);
+    assert.deepEqual(check(valid + "execution: not_started\n"), warning);
+  });
+}

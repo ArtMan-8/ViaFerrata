@@ -13,12 +13,8 @@ import type { ParsedDocument, DocumentIndex } from "../documents/types.ts";
 import { archiveRules } from "../rules/archive.ts";
 import { coverageRules } from "../rules/coverage.ts";
 import { identityRules } from "../rules/identity.ts";
-import { inspectTransfers } from "./completed-deltas.ts";
-import { compareDeltas } from "./current.ts";
 
 export interface ValidationResult {
-  transfers: Awaited<ReturnType<typeof inspectTransfers>>;
-  deltas: ReturnType<typeof compareDeltas>;
   documents: ParsedDocument[];
   index: DocumentIndex<ParsedDocument>;
   incoming: Incoming;
@@ -34,7 +30,7 @@ function validateArchiveChanges(
   for (const [change, bundle] of index.bundles) {
     const files = filesByChange.get(change) ?? [];
     const archived = files.find((doc) => doc.archived);
-    const execution = bundle.get("plan")?.metadata?.fields.execution;
+    const status = bundle.get("plan")?.metadata?.fields.status;
     if (archived && files.some((doc) => !doc.archived)) {
       diagnostics.push(
         diagnostic(
@@ -45,23 +41,12 @@ function validateArchiveChanges(
       );
     }
 
-    if (archived && execution !== "completed" && execution !== "cancelled") {
+    if (archived && status !== "completed") {
       diagnostics.push(
         diagnostic(
           bundle.get("plan")?.file ?? archived.file,
           archiveRules.archiveChangeExecution,
-          `${change}: в архиве у Plan требуется execution completed или cancelled; проверьте состояние задачи.`,
-        ),
-      );
-    }
-
-    const spec = bundle.get("spec");
-    if (!archived && execution === "completed" && spec?.body?.deltas?.length) {
-      diagnostics.push(
-        diagnostic(
-          spec.file,
-          archiveRules.pendingSynchronization,
-          `${change}: Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.`,
+          `${change}: в архиве у Plan требуется status: completed. Проверьте состояние задачи.`,
         ),
       );
     }
@@ -164,17 +149,13 @@ export async function validateProject(config: Config): Promise<ValidationResult>
     diagnostics.push(...applicableDiagnostics(body.diagnostics, source.archived));
 
     if (source.archived && !metadata.identity.change) {
-      const allowed =
-        metadata.identity.type === "research"
-          ? ["completed", "cancelled", "superseded"]
-          : ["cancelled", "superseded"];
-
-      if (typeof metadata.fields.status !== "string" || !allowed.includes(metadata.fields.status)) {
+      const expected = metadata.identity.type === "research" ? "completed" : "approved";
+      if (metadata.fields.status !== expected) {
         diagnostics.push(
           diagnostic(
             source.file,
             archiveRules.archiveDocumentState,
-            "Архив требует допустимого конечного status; восстановите состояние или расположение.",
+            `В архиве для ${metadata.identity.type} требуется status: ${expected}. Проверьте состояние или расположение.`,
           ),
         );
       }
@@ -185,13 +166,10 @@ export async function validateProject(config: Config): Promise<ValidationResult>
 
   const indexed = buildDocumentIndex(documents, discovered.value.changeDirectories);
   const relations = indexRelations(documents);
-  const transfers = await inspectTransfers(config.root, indexed.value);
-  const deltas = compareDeltas(indexed.value, transfers.confirmed);
-  diagnostics.push(...deltas.diagnostics);
   diagnostics.push(
     ...indexed.diagnostics,
     ...validateBundles(indexed.value, discovered.value.changeDirectories),
-    ...validateReferences(documents, indexed.value, transfers),
+    ...validateReferences(documents, indexed.value),
     ...relations.diagnostics,
     ...validateArchiveChanges(documents, indexed.value),
     ...(config.enabledRules.has(coverageRules.planRequirementCoverage.id)
@@ -202,8 +180,6 @@ export async function validateProject(config: Config): Promise<ValidationResult>
   return {
     documents,
     index: indexed.value,
-    transfers,
-    deltas,
     incoming: relations.incoming,
     diagnostics: sortDiagnostics(diagnostics),
   };

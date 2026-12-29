@@ -56,9 +56,14 @@ export function addressIdentity(value: unknown): AddressIdentity | null {
   return { document: parent.id, type: parent.type, local };
 }
 
-export const statuses = ["draft", "approved", "superseded", "cancelled"];
-
-export const executions = ["not_started", "in_progress", "blocked", "completed", "cancelled"];
+export const statuses: Record<DocumentType, readonly string[]> = {
+  intent: [],
+  spec: [],
+  plan: ["draft", "approved", "in_progress", "blocked", "completed"],
+  srs: ["draft", "approved"],
+  adr: ["draft", "approved"],
+  research: ["draft", "completed"],
+};
 
 export const requiredHeadings: Record<DocumentType, readonly string[]> = {
   intent: ["Goal", "Constraints", "Context", "Acceptance Criteria"],

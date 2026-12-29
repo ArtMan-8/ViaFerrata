@@ -36,7 +36,7 @@ export async function recordApproval(
   change: string,
   digest: string,
   completion: string,
-  verifySpec: () => Promise<void>,
+  verifySources: () => Promise<void>,
   recover?: string,
 ) {
   const file = changeInputPath(root, change, "approval");
@@ -69,7 +69,7 @@ export async function recordApproval(
       }
 
       await baseConfig(root, base);
-      await verifySpec();
+      await verifySources();
     }
 
     let document;

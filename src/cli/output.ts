@@ -15,20 +15,19 @@ vf --version
 ${commandHelp}
 
 new, current, validate, scope и complete ищут ближайший viaferrata.toml вверх от cwd. Ошибка конфигурации останавливает поиск.
-current показывает принятые SRS, требования, связанные сценарии и рабочие дельты.
-Для scope нужны рабочая Spec и .viaferrata/changes/<change-id>/scope.yaml от корня проекта. Выберите один режим.
---check сверяет маски из scope.yaml с принятыми и проверяет изменённые пути Git.
---digest выводит сумму масок из scope.yaml.
---record после согласования записывает в approval.yaml исходную базу Git и суммы масок из scope.yaml и списка completion_checks из Spec. При принятой дельте сохраняет исходную базу.
---recover <commit> восстанавливает отсутствующий approval.yaml по полному или однозначному сокращённому SHA исходного коммита, scope.yaml и рабочей Spec, затем проверяет пути. При отказе по путям запись сохраняется.
+current показывает принятые SRS, требования, связанные сценарии и рабочие связи Changes.
+Для scope нужны рабочая Spec и .viaferrata/changes/<change-id>/conditions.yaml от корня проекта. Выберите один режим.
+--check сверяет маски из conditions.yaml с принятыми и проверяет изменённые пути Git.
+--digest выводит сумму масок из conditions.yaml.
+--record после согласования записывает в approval.yaml исходную базу Git и суммы списков scope и completion_checks из conditions.yaml. При пересогласовании сохраняет исходную базу.
+--recover <commit> восстанавливает отсутствующий approval.yaml по полному или однозначному сокращённому SHA исходного коммита, conditions.yaml и рабочей Spec, затем проверяет пути. При отказе по путям запись сохраняется.
 init использует path либо cwd; первое подключение внутри другого проекта запрещено.
 Опции --profile и --documents-root допускаются до и после init, значение — через пробел или =; повторы запрещены.
 --help и --version используются самостоятельно, без команды и других опций.
 init подключает существующий каталог; для новой конфигурации обязателен --profile.
 new создаёт комплект change или один документ выбранного типа по форме пакета.
 validate проверяет метаданные, ID, обязательные разделы, placeholders и наличие внутренних адресатов без изменения файлов. Для URL в issue проверяется только синтаксис, без обращения к трекеру.
-complete без опций проверяет условия завершения deep-задачи и обновляет execution рабочего Plan.
---check-deltas сверяет подтверждения modify и remove для завершённого рабочего комплекта без записи.
+complete проверяет условия завершения deep-задачи, включая цели Changes, и обновляет status рабочего Plan.
 Инструкции: ${instructionFiles.workflow}
 Руководство форм: ${instructionFiles.templates}
 `;
@@ -59,8 +58,8 @@ export function createdReport(config: Config, id: string, destination: string): 
 
   return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
 ${relative}
-Статус: draft. Подготовьте .viaferrata/changes/${id}/scope.yaml со списком масок scope. Учтите пути SRS и архива. Если дополнительных путей нет, укажите scope: []. В Spec укажите completion_checks в разделе Definition of Done.
-Покажите владельцу заполненные Intent, Spec и Plan вместе с масками. Только после согласования выполните vf scope ${id} --record и при успехе сразу vf scope ${id} --check.`;
+Статус: draft. Подготовьте .viaferrata/changes/${id}/conditions.yaml со списками масок scope и обязательных проверок completion_checks. Учтите пути SRS и архива. Если дополнительных путей нет, укажите scope: [].
+Покажите владельцу заполненные Intent, Spec и Plan вместе с обоими списками. Только после согласования выполните vf scope ${id} --record и при успехе сразу vf scope ${id} --check.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {
@@ -73,7 +72,7 @@ export function validationReport(config: Config, result: ValidationResult): stri
   );
 
   lines.push(
-    "Охват: YAML/метаданные, ID/размещение, дельты, ссылки, типы отношений и циклы Depends on и supersedes; текущая форма вне архива. Архив индексируется без проверки полноты актуальной формы. Историческая идентичность не доказывает редакцию требования.",
+    "Охват: YAML/метаданные, ID/размещение, связи Changes, ссылки, типы отношений и циклы Depends on и supersedes; текущая форма вне архива. Архив индексируется без проверки полноты актуальной формы. Исторические ссылки на требования и сценарии не сверяются с текущим составом SRS.",
   );
 
   lines.push(

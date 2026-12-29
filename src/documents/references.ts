@@ -1,15 +1,8 @@
 import type { Diagnostic } from "../diagnostics.ts";
 import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
-import { requiredChangeTypes } from "./schema.ts";
-import { addressIdentity } from "./schema.ts";
-import type {
-  AddressIdentity,
-  DocumentType,
-  ParsedDocument,
-  DocumentIndex,
-  RequirementDelta,
-} from "./types.ts";
+import { addressIdentity, requiredChangeTypes } from "./schema.ts";
+import type { AddressIdentity, DocumentType, ParsedDocument, DocumentIndex } from "./types.ts";
 
 export function validReferenceType(
   key: string | undefined,
@@ -32,10 +25,6 @@ export function validReferenceType(
 export function validateReferences(
   documents: readonly ParsedDocument[],
   index: DocumentIndex<ParsedDocument>,
-  transfers?: {
-    confirmed: ReadonlySet<RequirementDelta>;
-    reasons: ReadonlyMap<RequirementDelta, string>;
-  },
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const doc of documents) {
@@ -44,26 +33,30 @@ export function validateReferences(
     }
 
     const collector = new SourceDiagnostics(doc);
-    const execution = doc.metadata.identity.change
-      ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.execution
+    const planStatus = doc.metadata.identity.change
+      ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.status
       : undefined;
-    const historical = doc.archived || execution === "completed" || execution === "cancelled";
+    const historical = doc.archived || planStatus === "completed";
     const futureSrs = new Set<string>();
     if (doc.metadata.identity.type === "spec") {
       const listed = new Set(
         doc.metadata.references.filter((ref) => ref.key === "srs").map((ref) => ref.value),
       );
-      for (const delta of doc.body?.deltas ?? []) {
-        const id = delta.target.split("/")[0];
-        if (delta.operation === "add") {
+      for (const ref of doc.body?.references ?? []) {
+        if (!ref.operation) {
+          continue;
+        }
+
+        const id = ref.value.split("/")[0];
+        if (ref.operation === "add" && !historical) {
           futureSrs.add(id);
         }
 
         if (!doc.archived && !listed.has(id)) {
           collector.add(
-            referenceRules.srsDeltaCoverage,
-            `В заголовке Spec пропущена цель дельты ${delta.local}. Добавьте ${id} в список srs.`,
-            delta.offset,
+            referenceRules.srsChangesCoverage,
+            `В заголовке Spec пропущена цель Changes из ${ref.owner}. Добавьте ${id} в список srs.`,
+            ref.offset,
           );
           listed.add(id);
         }
@@ -95,6 +88,10 @@ export function validateReferences(
         );
       }
 
+      if (historical && target.type === "srs" && target.local) {
+        continue;
+      }
+
       const bundle = target.bundle ? index.bundles.get(target.bundle) : undefined;
       const document = target.document ? index.documents.get(target.document) : undefined;
       const exists = target.bundle
@@ -105,42 +102,11 @@ export function validateReferences(
         continue;
       }
 
-      const delta =
-        purpose === "Changes"
-          ? doc.body?.deltas?.find(
-              (item) => item.target === ref.value && item.offset === ref.offset,
-            )
-          : undefined;
-      if (!exists && delta && (delta.operation === "add" || transfers?.confirmed.has(delta))) {
-        continue;
-      }
-
-      if (!exists && historical && target.type === "srs" && target.local) {
-        const removed =
-          target.local.startsWith("R-") &&
-          [...index.documents.values()].some((candidate) => {
-            const plan = candidate.metadata?.identity.change
-              ? index.bundles.get(candidate.metadata.identity.change)?.get("plan")
-              : undefined;
-
-            return (
-              plan?.metadata?.fields.execution === "completed" &&
-              candidate.body?.deltas?.some(
-                (item) => item.operation === "remove" && item.target === ref.value && item.before,
-              )
-            );
-          });
-
-        if (!removed) {
-          collector.add(
-            referenceRules.historicalRevision,
-            target.local.startsWith("S-")
-              ? `Сценарий ${ref.value} отсутствует в текущей SRS. Для восстановления исторической редакции используйте Git.`
-              : `${ref.value}: историческая редакция не восстановлена; нет сохранённой дельты remove, используйте Git.`,
-            ref.offset,
-          );
-        }
-
+      if (
+        !exists &&
+        !historical &&
+        (ref.operation === "add" || (ref.operation === "remove" && document))
+      ) {
         continue;
       }
 
@@ -157,9 +123,7 @@ export function validateReferences(
       if (!exists) {
         collector.add(
           referenceRules.referenceTarget,
-          delta?.operation === "remove"
-            ? `Нет адресата ${ref.value} для Changes дельты remove. ${transfers?.reasons.get(delta) ?? "Для исключения нужен полный согласованный рабочий комплект в in_progress или blocked."} Сверьте дельту и локальную запись исходной задачи.`
-            : `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
+          `Нет адресата ${ref.value}; восстановите цель или исправьте ссылку.`,
           ref.offset,
         );
       }

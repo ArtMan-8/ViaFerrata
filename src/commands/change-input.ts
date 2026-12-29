@@ -36,7 +36,7 @@ export function parseChangeInput(bytes: Buffer, file: string) {
 export function changeInputPath(
   root: string,
   change: string,
-  name: "approval" | "checks" | "completed-deltas" | "scope",
+  name: "approval" | "checks" | "conditions",
 ) {
   return path.join(root, ".viaferrata", "changes", change, name + ".yaml");
 }
@@ -68,14 +68,14 @@ export async function readInputBytes(file: string, missing: string) {
 export async function readChangeInput(
   root: string,
   change: string,
-  name: "approval" | "checks" | "scope",
+  name: "approval" | "checks" | "conditions",
 ) {
   const file = changeInputPath(root, change, name);
   const missing = {
-    approval: `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте маски в scope.yaml и проверки в Spec с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`,
+    approval: `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте оба списка в conditions.yaml с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`,
     checks: "Отчёт отсутствует. " + retryAdvice + " Восстановите отчёт по подтверждённым данным.",
-    scope:
-      "Нет scope.yaml. Подготовьте маски для согласования или восстановите их по принятому решению этой задачи.",
+    conditions:
+      "Нет conditions.yaml. Подготовьте списки scope и completion_checks для согласования или восстановите их по принятому решению этой задачи.",
   };
   const bytes = await readInputBytes(file, missing[name]);
   try {

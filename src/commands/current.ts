@@ -1,7 +1,6 @@
-import { CommandError, type Diagnostic } from "../diagnostics.ts";
-import { SourceDiagnostics } from "../documents/diagnostics.ts";
-import type { DocumentIndex, ParsedDocument, RequirementDelta } from "../documents/types.ts";
-import { deltaRules } from "../rules/delta.ts";
+import { CommandError } from "../diagnostics.ts";
+import type { DocumentIndex, ParsedDocument } from "../documents/types.ts";
+import { referenceRules } from "../rules/reference.ts";
 import type { ValidationResult } from "./validate.ts";
 
 type Index = DocumentIndex<ParsedDocument>;
@@ -14,88 +13,28 @@ export function approvedSrs(doc: ParsedDocument | undefined) {
     : null;
 }
 
-interface WorkingDelta {
-  spec: ParsedDocument;
-  change: string;
-  execution: string;
-  delta: RequirementDelta;
-}
-
-export function normalize(text?: string) {
-  return text?.replaceAll("\r\n", "\n");
-}
-
-export function compareDeltas(index: Index, confirmed: ReadonlySet<RequirementDelta>) {
-  const workingSpecs = new Set<string>();
-  const working: WorkingDelta[] = [];
+function* workingSpecs(index: Index) {
   for (const [change, bundle] of index.bundles) {
     const spec = bundle.get("spec");
     const plan = bundle.get("plan");
-    const state = plan?.metadata?.fields.execution;
-    const execution = typeof state === "string" ? state : "неизвестно";
-    if (!spec || spec.archived || plan?.archived || execution === "cancelled") {
-      continue;
-    }
-
-    workingSpecs.add(spec.file);
-    for (const delta of spec.body?.deltas ?? []) {
-      working.push({ spec, change, execution, delta });
+    const state = plan?.metadata?.fields.status;
+    if (spec && !spec.archived && !plan?.archived) {
+      yield { spec, change, status: typeof state === "string" ? state : "неизвестно" };
     }
   }
-
-  const diagnostics: Diagnostic[] = [];
-  const rows = [];
-  for (const [target, group] of Map.groupBy(working, (item) => item.delta.target)) {
-    const [id, local] = target.split("/");
-    const srs = index.documents.get(id);
-    const text = normalize(approvedSrs(srs)?.sections.get(local)?.text);
-    for (const item of group) {
-      const { spec, change, execution, delta } = item;
-      const other = group.find(
-        ({ delta: d }) =>
-          d !== delta &&
-          (d.operation === "add" ||
-            d.operation !== delta.operation ||
-            normalize(d.before) !== normalize(delta.before) ||
-            normalize(d.after) !== normalize(delta.after)),
-      );
-
-      const applied =
-        confirmed.has(delta) || (execution === "completed" && text === normalize(delta.after));
-      let result = applied ? "совпадает с результатом переноса" : "ожидает переноса";
-      if (other || (!applied && text !== normalize(delta.before))) {
-        const reason = other
-          ? `несовместимая дельта в ${other.spec.file} (${other.delta.local})`
-          : `${srs?.file ?? id} — ${delta.operation === "add" ? "адрес занят" : text === undefined ? "требование отсутствует" : "текст отличается от before"}`;
-        result = `конфликт — ${reason}`;
-
-        const source = new SourceDiagnostics(spec);
-        source.add(
-          deltaRules.deltaConflict,
-          `${target} — ${result}. Сверьте редакции до переноса.`,
-          delta.offset,
-        );
-
-        diagnostics.push(...source.items);
-      }
-
-      rows.push({ target, change, execution, operation: delta.operation, result, file: spec.file });
-    }
-  }
-
-  return { rows, diagnostics, workingSpecs };
 }
 
-export function currentWarnings({ diagnostics, deltas }: ValidationResult) {
+export function currentWarnings({ diagnostics, index }: ValidationResult) {
+  const files = new Set(Array.from(workingSpecs(index), ({ spec }) => spec.file));
   return diagnostics.filter(
-    (item) => item.ruleId === deltaRules.requirementDelta.id && deltas.workingSpecs.has(item.file),
+    (item) =>
+      files.has(item.file) &&
+      (item.ruleId === referenceRules.changesSyntax.id ||
+        (item.ruleId === referenceRules.relationType.id && item.message.startsWith("Changes:"))),
   );
 }
 
-export function currentReport(
-  { index, incoming, deltas, diagnostics }: ValidationResult,
-  target?: string,
-) {
+export function currentReport({ index, incoming, diagnostics }: ValidationResult, target?: string) {
   const failure = diagnostics.find(
     (d) => d.code === "E_IO" || d.code === "E_DUPLICATE_ID" || d.code === "E_UNSUPPORTED",
   );
@@ -142,9 +81,20 @@ export function currentReport(
     }
   }
 
-  const rows = deltas.rows.filter(
-    (row) => !target || (local ? row.target === target : row.target.startsWith(target + "/")),
-  );
+  const rows = [];
+  for (const { spec, change, status } of workingSpecs(index)) {
+    for (const ref of spec.body?.references ?? []) {
+      if (
+        ref.operation &&
+        (!target || (local ? ref.value === target : ref.value.startsWith(target + "/")))
+      ) {
+        rows.push(
+          `${ref.value} — ${change}/spec/${ref.owner} (${status}) — ${ref.operation} — ${spec.file}`,
+        );
+      }
+    }
+  }
+
   if (!lines.length) {
     if (target && !rows.length) {
       throw new CommandError(
@@ -157,12 +107,7 @@ export function currentReport(
     lines.push(target ? `${target} отсутствует в принятых SRS.` : "Нет принятых SRS.");
   }
   if (rows.length) {
-    lines.push("", "Рабочие дельты");
-    for (const row of rows) {
-      lines.push(
-        `${row.target} — ${row.change} (${row.execution}) — ${row.operation} — ${row.result} — ${row.file}`,
-      );
-    }
+    lines.push("", "Рабочие связи Changes", ...rows);
   }
 
   return lines.join("\n");

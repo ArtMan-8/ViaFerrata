@@ -1,7 +1,6 @@
 ---
 id: change-000042/plan
 status: draft
-execution: not_started
 created: "2026-11-10"
 updated: "2026-11-12"
 ---

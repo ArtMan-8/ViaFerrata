@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../config.ts";
-import { edit, project, run, runMocked, write } from "../tests/helpers.ts";
+import { edit, project, run, runMocked, snapshot, write } from "../tests/helpers.ts";
 import { completeChange } from "./complete.ts";
 
 void test("complete evaluates the working change, preserves rejected plans and supports retries", async (t) => {
@@ -41,17 +41,12 @@ void test("complete evaluates the working change, preserves rejected plans and s
     "base",
   );
   const base = git("rev-parse", "HEAD");
-  for (const name of ["intent", "spec", "plan"]) {
-    await edit(root, dir + name + ".md", (s) =>
-      s
-        .replace("status: draft", "status: approved")
-        .replace("execution: not_started", "execution: 'in_progress' # preserve"),
-    );
-  }
-  await edit(root, dir + "spec.md", (s) => s + "\n```yaml\ncompletion_checks: [test]\n```\n");
+  await edit(root, dir + "plan.md", (s) =>
+    s.replace("status: draft", "status: 'in_progress' # preserve"),
+  );
   const local = ".viaferrata/changes/" + change + "/";
-  const scopeFile = local + "scope.yaml";
-  await write(root, scopeFile, "scope: [src/export.js]\n");
+  const conditionsFile = local + "conditions.yaml";
+  await write(root, conditionsFile, "scope: [src/export.js]\ncompletion_checks: [test]\n");
   const digest = run(["scope", change, "--digest"], root).stdout.trim();
   const policy = createHash("sha256").update('["test"]').digest("hex");
   const acceptance = local + "approval.yaml";
@@ -74,9 +69,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
   });
   await edit(root, dir + "plan.md", (s) => s.replace("- [ ] P-1", "- [x] P-1"));
   const plan = await fs.readFile(path.join(root, dir, "plan.md"), "utf8");
-  const masks = path.join(root, scopeFile);
+  const masks = path.join(root, conditionsFile);
   await fs.rename(masks, masks + ".saved");
-  assert.match(cli().stderr, /scope\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
+  assert.match(cli().stderr, /conditions\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await fs.rename(masks + ".saved", masks);
   const advice =
@@ -153,7 +148,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
     const offline = () => assert.fail("unexpected network request");
     const fetch = sub.mock.method(globalThis, "fetch", offline);
     const connect = sub.mock.method(Socket.prototype, "connect", offline);
-    await write(root, intentPath, intent.replace("status:", "issue:\n  - PROJ-123\nstatus:"));
+    await write(root, intentPath, intent.replace("created:", "issue:\n  - PROJ-123\ncreated:"));
     const rejected = await runMocked(sub, ["complete", change], root);
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /E_REFERENCE_SYNTAX: \[external-url\]/);
@@ -163,7 +158,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
     await write(
       root,
       intentPath,
-      intent.replace("status:", "issue:\n" + issue.repeat(2) + "status:"),
+      intent.replace("created:", "issue:\n" + issue.repeat(2) + "created:"),
     );
     for (const args of [["validate"], ["complete", change]]) {
       const { status, stderr } = await runMocked(sub, args, root);
@@ -202,11 +197,11 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, dir + "plan.md", plan);
   await write(root, intentPath, intent);
   await write(root, results, report);
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test]", "completion_checks: ["),
   );
-  assert.match(cli().stderr, /E_YAML:.*Некорректный YAML/);
-  await edit(root, dir + "spec.md", (s) =>
+  assert.match(cli().stderr, /conditions\.yaml:1:1 E_YAML/);
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [\n", "completion_checks: [test]\n"),
   );
 
@@ -242,7 +237,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await write(root, results, report);
   const configPath = path.join(root, "viaferrata.toml");
   const originalConfig = await fs.readFile(configPath, "utf8");
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test]", "completion_checks: [test, build]"),
   );
   assert.equal(run(["scope", change, "--check"], root).status, 0);
@@ -251,14 +246,14 @@ void test("complete evaluates the working change, preserves rejected plans and s
   assert.match(policyChanged.stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   assert.deepEqual(await fs.readFile(path.join(root, acceptance)), initialApproval);
-  await edit(root, dir + "spec.md", (s) =>
+  await edit(root, conditionsFile, (s) =>
     s.replace("completion_checks: [test, build]", "completion_checks: [test]"),
   );
   await write(root, "outside", "outside scope");
   assert.match(cli().stderr, /outside/);
   await fs.unlink(path.join(root, "outside"));
-  await write(root, scopeFile, 'scope: ["*"]\n');
-  assert.match(cli().stderr, /E_SCOPE:.*scope\.yaml/);
+  await write(root, conditionsFile, 'scope: ["*"]\ncompletion_checks: [test]\n');
+  assert.match(cli().stderr, /E_SCOPE:.*conditions\.yaml/);
   assert.equal(await fs.readFile(path.join(root, dir, "plan.md"), "utf8"), plan);
   await write(
     root,
@@ -370,7 +365,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
   const limits =
     change +
     ": уже completed. Границы заново не проверялись. Актуальность прежних результатов не подтверждена.";
-  await t.test("repeat without deltas explains its limits without requesting sync", () => {
+  await t.test("repeat explains its limits without requesting sync", () => {
     assert.equal(repeated.stdout.trim(), limits);
   });
   assert.doesNotMatch(result.stderr + repeated.stderr, /W_SYNC_PENDING/);
@@ -438,33 +433,10 @@ void test("complete evaluates the working change, preserves rejected plans and s
   );
 
   await write(root, dir + "plan.md", plan);
-  await edit(root, dir + "spec.md", (s) =>
-    s
-      .replace("status:", "srs:\n  - srs-000007\nstatus:")
-      .replace(
-        "## Requirements",
-        [
-          "## Requirements",
-          "",
-          "### R-1: Дополнительная выборка",
-          "",
-          "```yaml",
-          "operation: add",
-          "changes: srs-000007/R-2",
-          "after: Поддерживается выборка по дате.",
-          "```",
-        ].join("\n"),
-      ),
-  );
   await write(root, "viaferrata/ideas/note.md", "idea");
   const first = cli();
   assert.equal(first.status, 0, first.text);
-  await t.test("first completion with deltas checks future paths before transfer", () => {
-    assert.match(
-      first.stdout,
-      /completed\.\nСверьте дельту с SRS.*будущие пути со scope.*В пределах поручения.*обновите связанные разделы.*Только после полного переноса архивируйте комплект и выполните vf validate/,
-    );
-  });
+  assert.equal(first.stdout.trim(), change + ": completed.");
   const readPlan = () => fs.readFile(path.join(root, dir, "plan.md"));
   await assert.rejects(fs.stat(path.join(root, local, "completed-deltas.yaml")), {
     code: "ENOENT",
@@ -480,22 +452,8 @@ void test("complete evaluates the working change, preserves rejected plans and s
   await fs.rename(masks, masks + ".saved");
   const retry = cli();
   assert.equal(retry.status, 0, retry.text);
-  await t.test("repeat after an out-of-scope edit requires a check before further writes", () => {
-    assert.ok(retry.stdout.startsWith(limits), retry.stdout);
-    assert.match(
-      retry.stdout,
-      /Если вам поручено продолжение.*проверьте границы до записи.*состояние SRS и комплекта.*оставшиеся действия/,
-    );
-  });
-  assert.ok(
-    retry.stderr.includes(
-      dir +
-        "spec.md:1:1 W_SYNC_PENDING: [pending-synchronization] " +
-        change +
-        ": Plan завершён. Если вам поручено продолжить эту задачу, проверьте границы до записи. При отказе по путям оставьте файлы и индекс без изменений. При успехе сверьте дельту с SRS и учтите уже внесённые изменения. При конфликте редакций отложите связанные правки и запросите решение владельца. Переносите независимые редакции только после успешной проверки границ, не дожидаясь ответа владельца. Только после полного переноса архивируйте комплект и выполните vf validate.",
-    ),
-    retry.stderr,
-  );
+  assert.equal(retry.stdout.trim(), limits);
+  assert.doesNotMatch(retry.stderr, /W_SYNC_PENDING/);
   assert.deepEqual(await readPlan(), completed);
 });
 
@@ -509,10 +467,47 @@ void test("complete distinguishes an absent, incomplete and archived change", as
   const change = "change-000042";
   await assert.rejects(() => invoke(change), { code: "E_COMPLETION_BLOCKED" });
   await edit(config.root, "viaferrata/changes/" + change + "/plan.md", (s) =>
-    s.replace("not_started", "cancelled"),
+    s.replace("status: draft", "status: completed"),
   );
   const archive = path.join(config.documentsRoot, "archive", "changes");
   await fs.mkdir(archive, { recursive: true });
   await fs.rename(path.join(config.directories.changes, change), path.join(archive, change));
   await assert.rejects(() => invoke(change), { code: "E_COMPLETION_BLOCKED", message: /архивный/ });
+});
+
+void test("complete rejects mixed, missing or invalid status before writing or accepting a retry", async (t) => {
+  const root = await project(t);
+  const change = "change-000042";
+  const dir = "viaferrata/changes/" + change;
+  for (const [type, fields, code] of [
+    ["plan", "status: approved", "E_COMPLETION_BLOCKED"],
+    ["plan", "status: blocked", "E_COMPLETION_BLOCKED"],
+    ["plan", "", "E_FIELD"],
+    ["plan", "status: done", "E_FIELD"],
+    ["plan", "status: [completed]", "E_FIELD"],
+    ["plan", "status: [", "E_YAML"],
+    ["plan", "status: approved\nexecution: in_progress", "E_FIELD"],
+    ["plan", "status: completed\nexecution: completed", "E_FIELD"],
+    ["intent", "status: approved", "E_FIELD"],
+    ["spec", "status: null", "E_FIELD"],
+    ["spec", "execution: null", "E_FIELD"],
+  ]) {
+    const file = dir + "/" + type + ".md";
+    const original = await fs.readFile(path.join(root, file), "utf8");
+    const updated =
+      type === "plan"
+        ? original.replace("status: draft", fields)
+        : original.replace("created:", fields + "\ncreated:");
+    await write(root, file, updated);
+    const before = await snapshot(root);
+    const result = await runMocked(t, ["complete", change], root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(code), result.stderr);
+    if (type === "plan" && fields.includes("execution:")) {
+      assert.match(result.stderr, /plan\.md:4:12 W_FORM: \[state-fields\]/);
+      assert.match(result.stderr, /plan\.md:4:12 E_FIELD:/);
+    }
+    assert.deepEqual(await snapshot(root), before);
+    await write(root, file, original);
+  }
 });

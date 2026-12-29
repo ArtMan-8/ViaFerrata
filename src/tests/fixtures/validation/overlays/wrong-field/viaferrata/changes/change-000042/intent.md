@@ -1,6 +1,5 @@
 ---
 id: change-000042/intent
-status: draft
 execution: not_started
 created: "2026-11-10"
 updated: "2026-11-12"
