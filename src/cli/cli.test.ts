@@ -23,13 +23,18 @@ void test("help/version and usage work without a project", async (t) => {
   assert.equal(run([], root).status, 0);
   const help = run(["--help"], root).text;
   assert.match(help, /внутренних адресатов.*URL в issue.*без обращения к трекеру/);
-  assert.match(help, /vf.*validate[\s\S]*vf scope change-NNNNNN --recover <commit>/);
+  assert.match(help, /^vf validate$/m);
+  assert.deepEqual(
+    help.split("\n").filter((line) => line.startsWith("vf scope ")),
+    ["vf scope change-NNNNNN", "vf scope change-NNNNNN --record"],
+  );
+  assert.doesNotMatch(help, /--recover|--check|--digest/);
   assert.equal(run(["--version"], root).stdout.trim(), await packageVersion());
-  const missingMode = run(["scope", "change-000042"], root);
-  assert.equal(missingMode.status, 2);
+  const missingId = run(["scope"], root);
+  assert.equal(missingId.status, 2);
   assert.match(
-    missingMode.stderr,
-    /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record.*--recover <commit>/,
+    missingId.stderr,
+    /E_CLI_COMMAND_USAGE.*vf scope change-NNNNNN или vf scope change-NNNNNN --record/,
   );
   for (const args of [
     ["unknown"],
@@ -69,17 +74,16 @@ void test("new and validate discover the nearest project and never skip invalid 
   );
   assert.match(
     hint.join(" "),
-    /Покажите владельцу.*вместе с обоими списками.*после согласования.*vf scope change-000001 --record и при успехе сразу vf scope change-000001 --check/,
+    /Покажите владельцу.*вместе с обоими списками.*после согласования.*vf scope change-000001 --record для записи условий и проверки путей/,
   );
   const masks = ".viaferrata/changes/change-000001/conditions.yaml";
-  const missing = run(["scope", "change-000001", "--digest"], child);
+  const missing = run(["scope", "change-000001"], child);
   assert.equal(missing.status, 2);
   assert.ok(missing.stderr.includes(masks + ":1:1 E_DOCUMENT_NOT_FOUND"));
   await write(root, masks, "scope: []\ncompletion_checks: []\n");
-  const digest = run(["scope", "change-000001", "--digest"], child);
-  assert.equal(digest.status, 0, digest.text);
-  assert.equal(digest.stderr, "");
-  assert.equal(digest.stdout, "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\n");
+  const noApproval = run(["scope", "change-000001"], child);
+  assert.equal(noApproval.status, 2);
+  assert.match(noApproval.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
   assert((await fs.stat(path.join(root, "viaferrata/changes/change-000001/intent.md"))).isFile());
   const before = await snapshot(path.join(root, "viaferrata"));
   await write(path.dirname(child), "viaferrata.toml", "profile = [");
@@ -230,7 +234,7 @@ for (const type of ["intent", "spec", "plan"]) {
     assert.ok(header, validation.stderr);
     assert(header.startsWith(`${file}:2:6 E_YAML:`), header);
     if (type === "spec") {
-      const scope = await runMocked(t, ["scope", change, "--check"], root);
+      const scope = await runMocked(t, ["scope", change], root);
       assert.equal(scope.status, 2);
       assert(scope.stderr.split("\n").includes(header), scope.stderr);
     }
@@ -245,7 +249,7 @@ void test("commands report the same missing change without changing files", asyn
   const root = await project(t);
   const before = await snapshot(root);
   for (const args of [
-    ["scope", "change-999999", "--check"],
+    ["scope", "change-999999"],
     ["complete", "change-999999"],
   ]) {
     const result = run(args, root);

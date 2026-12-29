@@ -11,22 +11,18 @@ export type Arguments =
   | { command: "help" }
   | { command: "version" }
   | { command: "validate" }
-  | { command: "scope"; change: string; mode: (typeof scopeModes)[number] | { recover: string } }
+  | { command: "scope"; change: string; mode: "check" | "record" }
   | { command: "init"; path?: string; documentsRoot?: string; profile?: "lite" | "strict" }
   | { command: "new"; type: DraftType; title: string };
 
 const draftTypes = ["change", "srs", "adr", "research"] as const;
-const scopeModes = ["check", "digest", "record"] as const;
 const usageForms = {
   init: ["vf init [path] [--profile lite|strict] [--documents-root <path>]"],
   new: draftTypes.map((type) => `vf new ${type} "Название"`),
   current: ["vf current", "vf current srs-NNNNNN", "vf current srs-NNNNNN/R-N"],
   complete: ["vf complete change-NNNNNN"],
   validate: ["vf validate"],
-  scope: [
-    ...scopeModes.map((mode) => `vf scope change-NNNNNN --${mode}`),
-    "vf scope change-NNNNNN --recover <commit>",
-  ],
+  scope: ["vf scope change-NNNNNN", "vf scope change-NNNNNN --record"],
 };
 
 export const commandHelp = Object.values(usageForms).flat().join("\n");
@@ -55,10 +51,7 @@ export function argumentsFor(argv: string[]): Arguments {
     version: { type: "boolean" },
     profile: { type: "string" },
     "documents-root": { type: "string" },
-    check: { type: "boolean" },
-    digest: { type: "boolean" },
     record: { type: "boolean" },
-    recover: { type: "string" },
   } as const;
   const globalInvocation = argv[0] === "--help" || argv[0] === "--version";
   let parsed;
@@ -118,30 +111,15 @@ export function argumentsFor(argv: string[]): Arguments {
     throw usage();
   }
 
-  const mode = scopeModes.find((name) => values[name]);
-  const { recover } = values;
   if (command === "scope") {
-    if (
-      positionals.length !== 2 ||
-      !argument ||
-      !addressIdentity(argument)?.bundle ||
-      seen.size !== 1
-    ) {
+    if (positionals.length !== 2 || !argument || !addressIdentity(argument)?.bundle) {
       throw usage();
     }
 
-    if (mode) {
-      return { command, change: argument, mode };
-    }
-
-    if (!recover || !/^[a-f0-9]{4,64}$/i.test(recover)) {
-      throw usage();
-    }
-
-    return { command, change: argument, mode: { recover } };
+    return { command, change: argument, mode: values.record ? "record" : "check" };
   }
 
-  if (mode || recover !== undefined) {
+  if (values.record) {
     throw usage();
   }
 

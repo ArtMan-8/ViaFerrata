@@ -16,11 +16,9 @@ ${commandHelp}
 
 new, current, validate, scope и complete ищут ближайший viaferrata.toml вверх от cwd. Ошибка конфигурации останавливает поиск.
 current показывает принятые SRS, требования, связанные сценарии и рабочие связи Changes.
-Для scope нужны рабочая Spec и .viaferrata/changes/<change-id>/conditions.yaml от корня проекта. Выберите один режим.
---check сверяет маски из conditions.yaml с принятыми и проверяет изменённые пути Git.
---digest выводит сумму масок из conditions.yaml.
---record после согласования записывает в approval.yaml исходную базу Git и суммы списков scope и completion_checks из conditions.yaml. При пересогласовании сохраняет исходную базу.
---recover <commit> восстанавливает отсутствующий approval.yaml по полному или однозначному сокращённому SHA исходного коммита, conditions.yaml и рабочей Spec, затем проверяет пути. При отказе по путям запись сохраняется.
+Для scope нужны рабочая Spec и .viaferrata/changes/<change-id>/conditions.yaml от корня проекта.
+Без флага scope сверяет маски из conditions.yaml с принятыми и проверяет изменённые пути Git без записи.
+--record после согласования записывает в approval.yaml базу Git и суммы списков scope и completion_checks, затем проверяет пути. При пересогласовании сохраняет исходную базу. При отказе по путям запись сохраняется.
 init использует path либо cwd; первое подключение внутри другого проекта запрещено.
 Опции --profile и --documents-root допускаются до и после init, значение — через пробел или =; повторы запрещены.
 --help и --version используются самостоятельно, без команды и других опций.
@@ -32,7 +30,7 @@ complete проверяет условия завершения deep-задач�
 Руководство форм: ${instructionFiles.templates}
 `;
 export const limitations =
-  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope change-NNNNNN --check. Для выбранной deep-задачи vf complete change-NNNNNN проверяет условия допуска и при успехе переводит Plan в completed. Одного успеха vf validate для перехода недостаточно.";
+  "vf validate проверяет структуру документов и связи между ними. Команда не оценивает смысл требований, не подтверждает согласование человеком и не запускает тесты поведения программы. Изменённые пути Git проверяет vf scope change-NNNNNN. Для выбранной deep-задачи vf complete change-NNNNNN проверяет условия допуска и при успехе переводит Plan в completed. Одного успеха vf validate для перехода недостаточно.";
 
 export function initReport(result: InitResult): string {
   const { config, files, instructions } = result;
@@ -59,7 +57,7 @@ export function createdReport(config: Config, id: string, destination: string): 
   return `Создан ${id}: intent.md, spec.md, plan.md. Черновик требует заполнения.
 ${relative}
 Статус: draft. Подготовьте .viaferrata/changes/${id}/conditions.yaml со списками масок scope и обязательных проверок completion_checks. Учтите пути SRS и архива. Если дополнительных путей нет, укажите scope: [].
-Покажите владельцу заполненные Intent, Spec и Plan вместе с обоими списками. Только после согласования выполните vf scope ${id} --record и при успехе сразу vf scope ${id} --check.`;
+Покажите владельцу заполненные Intent, Spec и Plan вместе с обоими списками. Только после согласования выполните vf scope ${id} --record для записи условий и проверки путей.`;
 }
 
 export function validationReport(config: Config, result: ValidationResult): string[] {

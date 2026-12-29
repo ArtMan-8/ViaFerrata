@@ -288,7 +288,7 @@ void test("complete checks the recorded scope, check names and original profile"
   await write(root, conditionsFile, "scope: [");
   assert.match(cli().stderr, /conditions\.yaml:1:1 E_YAML/);
   await write(root, conditionsFile, conditions.replace("[test]", "[test, build]"));
-  assert.equal(run(["scope", change, "--check"], root).status, 0);
+  assert.equal(run(["scope", change], root).status, 0);
   const policyChanged = cli();
   assert.equal(policyChanged.status, 2);
   assert.match(policyChanged.stderr, /E_COMPLETION_BLOCKED:.*completion_digest/);
@@ -480,7 +480,7 @@ void test("complete preserves Plan permissions and checks only relevant drafts b
   const completed = await readPlan();
   assert.equal(completed.toString(), plan.replace("'in_progress'", "completed"));
   await write(root, "other/notes.txt", "outside scope");
-  const scope = run(["scope", change, "--check"], root);
+  const scope = run(["scope", change], root);
   assert.equal(scope.status, 2, scope.text);
   assert.match(scope.stderr, /E_SCOPE:[\s\S]*untracked: "other\/notes\.txt" — путь вне scope\./);
   assert.doesNotMatch(scope.stderr, /ideas/);

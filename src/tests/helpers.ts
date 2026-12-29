@@ -133,9 +133,9 @@ export async function runMocked(t: TestContext, args: string[], root: string) {
 }
 
 export function validationCommands(report: string) {
-  assert.match(report, /Изменённые пути Git проверяет vf scope change-NNNNNN --check\./);
+  assert.match(report, /Изменённые пути Git проверяет vf scope change-NNNNNN\./);
   assert.match(report, /vf complete change-NNNNNN .*условия допуска.*Plan.*completed/);
-  const commands = report.match(/vf (?:scope|complete) change-NNNNNN(?: --check)?/g);
+  const commands = report.match(/vf (?:scope|complete) change-NNNNNN/g);
   assert.equal(commands?.length, 2);
   return commands.map((command) =>
     command.replace("change-NNNNNN", "change-000042").split(" ").slice(1),

@@ -145,36 +145,31 @@ async function readScope(config: Config, change: string) {
 export async function checkScope(
   config: Config,
   change: string,
-  mode: "check" | "digest" | "record" | { recover: string },
+  mode: "check" | "record",
+  onRecorded?: (message: string) => void,
 ) {
-  if (mode === "check") {
-    return (await checkAcceptedScope(config, change)).message;
+  if (mode === "record") {
+    const message = await recordScope(config, change);
+    onRecorded?.(message);
   }
 
+  return (await checkAcceptedScope(config, change)).message;
+}
+
+async function recordScope(config: Config, change: string) {
   const { spec, conditions, digest, checks } = await readScope(config, change);
-  if (mode === "digest") {
-    return digest;
-  }
-
-  return recordApproval(
-    config.root,
-    change,
-    digest,
-    completionDigest(checks),
-    async () => {
-      for (const { file, bytes } of [spec, conditions]) {
-        const current = await readInputBytes(file, "Входной файл исчез во время записи.");
-        if (!current.equals(bytes)) {
-          throw new CommandError(
-            "E_CONFLICT",
-            `Файл ${path.basename(file)} изменился во время записи. Сверьте принятые условия.`,
-            file,
-          );
-        }
+  return recordApproval(config.root, change, digest, completionDigest(checks), async () => {
+    for (const { file, bytes } of [spec, conditions]) {
+      const current = await readInputBytes(file, "Входной файл исчез во время записи.");
+      if (!current.equals(bytes)) {
+        throw new CommandError(
+          "E_CONFLICT",
+          `Файл ${path.basename(file)} изменился во время записи. Сверьте принятые условия.`,
+          file,
+        );
       }
-    },
-    mode === "record" ? undefined : mode.recover,
-  );
+    }
+  });
 }
 
 export async function checkAcceptedScope(config: Config, change: string, accepted?: ChangeInput) {

@@ -72,10 +72,10 @@ export async function readChangeInput(
 ) {
   const file = changeInputPath(root, change, name);
   const missing = {
-    approval: `Для новой задачи после согласования выполните vf scope ${change} --record. Для начатой задачи установите исходную базу и сверьте оба списка в conditions.yaml с принятым решением. Если условия подтверждены, выполните vf scope ${change} --recover <commit>.`,
+    approval: `Для новой задачи после согласования выполните vf scope ${change} --record. Если запись утрачена в начатой задаче, спросите пользователя, как поступить.`,
     checks: "Отчёт отсутствует. " + retryAdvice + " Восстановите отчёт по подтверждённым данным.",
     conditions:
-      "Нет conditions.yaml. Подготовьте списки scope и completion_checks для согласования или восстановите их по принятому решению этой задачи.",
+      "Нет conditions.yaml. Для новой задачи подготовьте списки scope и completion_checks для согласования. Если файл утрачен в начатой задаче, спросите пользователя, как поступить.",
   };
   const bytes = await readInputBytes(file, missing[name]);
   try {
