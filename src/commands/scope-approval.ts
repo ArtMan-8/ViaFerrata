@@ -7,7 +7,7 @@ import { CommandError, errorCode, errorMessage, isFileError } from "../diagnosti
 import { applyEdit, readTarget, unchanged } from "../file-edit.ts";
 import { checkPath } from "../filesystem.ts";
 import { changeInputPath, parseChangeInput } from "./change-input.ts";
-import { baseConfig, gitHead, recoveryBase, verifyBase } from "./scope.git.ts";
+import { baseConfig, gitHead, verifyBase } from "./scope.git.ts";
 
 export function readScopeCheck(data: unknown, file: string) {
   if (
@@ -37,26 +37,17 @@ export async function recordApproval(
   digest: string,
   completion: string,
   verifySources: () => Promise<void>,
-  recover?: string,
 ) {
   const file = changeInputPath(root, change, "approval");
   try {
     await checkPath(file);
     const before = await readTarget(file, fs);
-    if (recover !== undefined && before) {
-      throw new CommandError(
-        "E_CONFLICT",
-        "approval.yaml уже существует. Проверьте принадлежность записи и принятые условия.",
-        file,
-      );
-    }
 
-    const next = `Проверьте изменённые пути командой vf scope ${change} --check.`;
     const changed: string[] = [];
     let base: string;
     async function verifyInputs() {
       const current = await gitHead(root);
-      if (!before && recover === undefined && current !== base) {
+      if (!before && current !== base) {
         throw new CommandError(
           "E_CONFLICT",
           "HEAD изменился во время записи. Проверьте исходную базу.",
@@ -64,7 +55,7 @@ export async function recordApproval(
         );
       }
 
-      if (before || recover !== undefined) {
+      if (before) {
         await verifyBase(root, base, current);
       }
 
@@ -102,7 +93,7 @@ export async function recordApproval(
       if (!changed.length) {
         await verifyInputs();
         await unchanged({ file, before }, fs);
-        return `${change}: approval.yaml оставлен без изменений. База сохранена (${base}). Суммы scope и completion_checks не изменились. ${next}`;
+        return `${change}: approval.yaml оставлен без изменений. База сохранена (${base}). Суммы scope и completion_checks не изменились.`;
       }
 
       const scopeNode = document.get("scope_check", true);
@@ -120,11 +111,7 @@ export async function recordApproval(
       }
       document.set("completion_digest", completion);
     } else {
-      base = recover === undefined ? await gitHead(root) : await recoveryBase(root, recover);
-      if (recover !== undefined) {
-        await verifyInputs();
-      }
-
+      base = await gitHead(root);
       document = new Document({
         scope_check: { base, digest },
         completion_digest: completion,
@@ -135,7 +122,6 @@ export async function recordApproval(
     await checkPath(directory);
     await fs.mkdir(directory, { recursive: true });
     const completed: string[] = [];
-    let cleanupError;
     try {
       await applyEdit({ file, before, after: Buffer.from(document.toString()) }, fs, {
         command: "scope",
@@ -148,28 +134,20 @@ export async function recordApproval(
         throw error;
       }
 
-      if (recover === undefined) {
-        throw new CommandError(
-          error.code,
-          `Файл ${path.relative(root, file)} создан. База: ${base}. ${error.message} Сверьте файл и устраните причину сбоя до проверки путей.`,
-          error.file,
-          { cause: error },
-        );
-      }
-
-      cleanupError = error.diagnostic;
-    }
-
-    if (recover !== undefined) {
-      return { message: `${change}: approval.yaml восстановлен. База: ${base}.`, cleanupError };
+      throw new CommandError(
+        error.code,
+        `Файл ${path.relative(root, file)} создан. База: ${base}. ${error.message} Сверьте файл и устраните причину сбоя до проверки путей.`,
+        error.file,
+        { cause: error },
+      );
     }
 
     if (!before) {
-      return `${change}: approval.yaml создан. База: ${base}. ${next}`;
+      return `${change}: approval.yaml создан. База: ${base}.`;
     }
 
     const summary = changed.length === 1 ? "Изменена сумма" : "Изменены суммы";
-    return `${change}: approval.yaml обновлён. База сохранена (${base}). ${summary}: ${changed.join(", ")}. ${next}`;
+    return `${change}: approval.yaml обновлён. База сохранена (${base}). ${summary}: ${changed.join(", ")}.`;
   } catch (error) {
     if (errorCode(error) === "EEXIST") {
       throw new CommandError(

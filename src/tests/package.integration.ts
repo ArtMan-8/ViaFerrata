@@ -83,10 +83,9 @@ void test(
         const masks = `.viaferrata/changes/${id}/conditions.yaml`;
         assert.ok(report.includes(masks));
         await write(custom, masks, "scope: []\ncompletion_checks: []\n");
-        assert.equal(
-          command(executable, ["scope", id, "--digest"], custom).trim(),
-          "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        );
+        const missing = run(["scope", id], custom, executable);
+        assert.equal(missing.status, 2, missing.text);
+        assert.match(missing.stderr, /approval\.yaml:1:1 E_DOCUMENT_NOT_FOUND/);
       } else {
         assert.match(report, /до создания файловых ссылок.*«Назначение разделов».*--help/i);
       }
@@ -249,12 +248,6 @@ void test(
       ".viaferrata/changes/change-000002/conditions.yaml",
       "scope: []\ncompletion_checks: []\n",
     );
-    const digest = command(
-      movedExecutable,
-      ["scope", "change-000002", "--digest"],
-      consumerCwd,
-    ).trim();
-    assert.match(digest, /^[a-f0-9]{64}$/);
     command("git", ["init", "-q"], target);
     command("git", ["add", "."], target);
     command(
@@ -262,14 +255,20 @@ void test(
       ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"],
       target,
     );
-    command(movedExecutable, ["scope", "change-000002", "--record"], consumerCwd);
+    const recorded = command(movedExecutable, ["scope", "change-000002", "--record"], consumerCwd);
+    assert.match(recorded, /approval\.yaml создан.*\nScope проверен/);
     assert.match(
-      command(movedExecutable, ["scope", "change-000002", "--check"], consumerCwd),
-      /Scope проверен/,
+      command(movedExecutable, ["scope", "change-000002"], consumerCwd),
+      /^Scope проверен/,
     );
-    const missingMode = run(["scope", "change-000002"], consumerCwd, movedExecutable);
-    assert.equal(missingMode.status, 2, missingMode.text);
-    assert.match(missingMode.stderr, /E_CLI_COMMAND_USAGE.*--check.*--digest.*--record/);
+    for (const flag of ["--check", "--digest"]) {
+      const obsolete = run(["scope", "change-000002", flag], consumerCwd, movedExecutable);
+      assert.equal(obsolete.status, 2, obsolete.text);
+      assert.match(
+        obsolete.stderr,
+        /E_CLI_COMMAND_USAGE.*vf scope change-NNNNNN или vf scope change-NNNNNN --record/,
+      );
+    }
     const planPath = path.join(target, "viaferrata/changes/change-000002/plan.md");
     const draftPlan = await fs.readFile(planPath);
     const completion = run(["complete", "change-000002"], consumerCwd, movedExecutable);
