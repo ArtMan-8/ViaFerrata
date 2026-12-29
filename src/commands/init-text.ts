@@ -36,12 +36,12 @@ function append(original: string, addition: string): string {
   return original + separator + addition.replaceAll("\n", eol);
 }
 
-export function agentsText(original: string, file: string): string {
+export function agentsText(original: string, file: string) {
   // Count literal markers as well as full lines: broken marker placement is a conflict.
   const starts = original.split(begin).length - 1;
   const ends = original.split(end).length - 1;
   if (!starts && !ends) {
-    return append(original, agentBlock);
+    return { text: append(original, agentBlock), replaced: false };
   }
 
   const start = original.indexOf(begin);
@@ -65,7 +65,7 @@ export function agentsText(original: string, file: string): string {
     );
   }
 
-  return before + agentBlock.trimEnd().replaceAll("\n", eol) + after;
+  return { text: before + agentBlock.trimEnd().replaceAll("\n", eol) + after, replaced: true };
 }
 
 export function ignoreText(original: string, file: string): string {

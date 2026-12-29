@@ -11,7 +11,7 @@ import { createDraft } from "./new.ts";
 
 void test("new directly satisfies metadata expectations using packaged full templates", async (t) => {
   const root = await project(t, false);
-  const result = await createDraft(await loadConfig(root), "change", "Задача *с Markdown*", {
+  const result = await createDraft(await loadConfig(root), "change", "S-123: Задача *с Markdown*", {
     now: () => new Date("2026-11-12T00:00:01Z"),
   });
   assert.equal(result.id, "change-000001");
@@ -21,7 +21,7 @@ void test("new directly satisfies metadata expectations using packaged full temp
     const text = await fs.readFile(path.join(dir, type + ".md"), "utf8");
     assert(text.includes(`id: "change-000001/${type}"`));
     assert.match(text, /created: "2026-11-12"\nupdated: "2026-11-12"/);
-    assert(text.includes("# Задача \\*с Markdown\\*"));
+    assert(text.includes("# S\\-123: Задача \\*с Markdown\\*"));
     if (type === "plan") {
       assert.match(text, /^status: draft$/m);
     } else {

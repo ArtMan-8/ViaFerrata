@@ -915,12 +915,73 @@ for (const profile of ["lite", "strict"]) {
         assert.match(await complete(), /уже completed/);
         assert.equal(await fs.readFile(path.join(root, receipt), "utf8"), "invalid: [");
       }
-      const obsolete = run(["complete", change, "--check-deltas"], root);
-      assert.equal(obsolete.status, 2);
-      assert.match(obsolete.stderr, /E_CLI_COMMAND_USAGE/);
+    });
+  }
+
+  for (const [scenario, files, code] of [
+    ["empty working SRS", {}, "E_COMPLETION_BLOCKED"],
+    ["misplaced archive", { "adr/export.md": csv("CSV.") }, "E_LOCATION"],
+    [
+      "duplicate R in archive",
+      { "specs/export.md": csv("CSV.").replace("R-2", "R-1") },
+      "E_DUPLICATE_ID",
+    ],
+    ["duplicate first", { "specs/a.md": csv(""), "specs/b.md": csv("CSV.") }, "E_DUPLICATE_ID"],
+    ["duplicate last", { "specs/a.md": csv("CSV."), "specs/b.md": csv("") }, "E_DUPLICATE_ID"],
+  ] as const) {
+    void test(`remove rejects ${scenario} in ${profile} without changing Plan`, async (t) => {
+      const { root, config } = await consumer(t, "remove", profile);
+      const before = await fs.readFile(path.join(root, plan));
+      if (scenario === "empty working SRS") {
+        await write(root, requirements, document("srs-000001", srs.replace(/### R-2[^#]+/, "")));
+      } else {
+        await edit(root, local + "/conditions.yaml", (s) =>
+          s.replace("archive/specs/export.md", "archive/**"),
+        );
+        await checkScope(config, change, "record");
+        await fs.rename(path.join(root, requirements), path.join(root, local, "saved.md"));
+        for (const [file, body] of Object.entries(files)) {
+          await write(root, "viaferrata/archive/" + file, body);
+        }
+      }
+      await checkScope(config, change, "check");
+      await assert.rejects(
+        completeChange(config, change, () => {}),
+        { code },
+      );
+      assert.deepEqual(await fs.readFile(path.join(root, plan)), before);
     });
   }
 }
+
+void test("multiple removals require all targets in the final SRS, ignoring unrelated archive errors", async (t) => {
+  const { root, config } = await consumer(t, "remove");
+  await edit(root, spec, (s) =>
+    s.replace(changes("remove"), changes("remove") + "\n  - remove [srs-000001/R-2]"),
+  );
+  await edit(root, local + "/conditions.yaml", (s) =>
+    s.replace("archive/specs/export.md", "archive/**"),
+  );
+  await checkScope(config, change, "record");
+  const file = "viaferrata/archive/specs/export.md";
+  await fs.rename(path.join(root, requirements), path.join(root, local, "saved.md"));
+  await write(root, file, document("srs-000001", srs.replace("R-2", "R-1")));
+  const complete = () => completeChange(config, change, () => {});
+  await assert.rejects(complete, { code: "E_COMPLETION_BLOCKED", message: /R-2/ });
+  await write(root, file, csv("CSV."));
+  await write(root, "viaferrata/archive/adr/unrelated.md", document("srs-000002", srs));
+  assert((await check(root)).diagnostics.some((d) => d.code === "E_LOCATION"));
+  await complete();
+});
+
+void test("complete rejects --check-deltas without modifying project files", async (t) => {
+  const root = await project(t);
+  const before = await snapshot(root);
+  const obsolete = run(["complete", "change-000042", "--check-deltas"], root);
+  assert.equal(obsolete.status, 2);
+  assert.match(obsolete.stderr, /E_CLI_COMMAND_USAGE/);
+  assert.deepEqual(await snapshot(root), before);
+});
 
 void test("future SRS can be queried before creation and must be approved before completion", async (t) => {
   const { root, config } = await consumer(t, "add");
@@ -1008,12 +1069,15 @@ for (const [field, value, code] of [
     const open = fs.open;
     t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
       const handle = await open(...args);
-      if (String(args[0]).includes(".complete-")) {
+      if (String(args[0]).includes(".vf-complete-")) {
         const writeFile = handle.writeFile.bind(handle);
-        t.mock.method(handle, "writeFile", (text: string) =>
-          writeFile(text.replace(new RegExp(field + ": [^\\r\\n]+"), field + ": " + value)),
+        t.mock.method(handle, "writeFile", (bytes: Buffer) =>
+          writeFile(
+            bytes.toString().replace(new RegExp(field + ": [^\\r\\n]+"), field + ": " + value),
+          ),
         );
       }
+
       return handle;
     });
     const result = await runMocked(t, ["complete", change], root);

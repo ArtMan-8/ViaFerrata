@@ -22,7 +22,7 @@ export type InitIO = FileEditIO;
 
 export interface InitResult {
   config: Config;
-  files: { file: string; action: "создан" | "дополнен" | "сохранён" }[];
+  files: { file: string; action: "создан" | "дополнен" | "заменён блок ViaFerrata" | "сохранён" }[];
   instructions: InstructionFiles;
 }
 
@@ -167,17 +167,16 @@ export async function initProject(
       await io.readFile(resource);
     }
 
-    const edits: Edit[] = [];
+    const edits: (Edit & { replacedBlock?: boolean })[] = [];
     for (const [name, before] of states) {
       currentFile = path.join(root, name);
       const text = before ? decode(before.bytes, currentFile) : "";
+      const block = name === "AGENTS.md" ? agentsText(text, currentFile) : undefined;
       const after =
         name === "viaferrata.toml"
           ? configBytes
-          : Buffer.from(
-              name === "AGENTS.md" ? agentsText(text, currentFile) : ignoreText(text, currentFile),
-            );
-      edits.push({ file: currentFile, before, after });
+          : Buffer.from(block?.text ?? ignoreText(text, currentFile));
+      edits.push({ file: currentFile, before, after, replacedBlock: block?.replaced });
     }
 
     for (const edit of edits) {
@@ -193,9 +192,10 @@ export async function initProject(
         await applyEdit(edit, io, { command: "init", completed });
       }
 
+      const update = edit.replacedBlock ? "заменён блок ViaFerrata" : "дополнен";
       files.push({
         file: path.basename(edit.file),
-        action: same ? "сохранён" : edit.before ? "дополнен" : "создан",
+        action: same ? "сохранён" : edit.before ? update : "создан",
       });
     }
 

@@ -247,71 +247,81 @@ void test("unreadable UTF-8 is an incomplete scan, never structural success", as
   assert(!result.text.includes("Базовая структура проверена."));
 });
 
-const mutations: [string, string, (source: string) => string, string, number][] = [
+const mutations = [
   [
     "duplicate YAML key",
     intentPath,
-    (s) => s.replace("created:", "created: 2026-11-10\ncreated:"),
-    "E_YAML",
+    "created:",
+    "created: 2026-11-10\ncreated:",
+    "E_YAML: [valid-yaml]",
     1,
   ],
-  ["anchor", intentPath, (s) => s.replace("id:", "id: &state"), "E_UNSUPPORTED", 2],
-  ["custom tag", intentPath, (s) => s.replace("id:", "id: !state"), "E_UNSUPPORTED", 2],
+  ["anchor", intentPath, "id:", "id: &state", "E_UNSUPPORTED: [supported-yaml]", 2],
+  ["custom tag", intentPath, "id:", "id: !state", "E_UNSUPPORTED: [supported-yaml]", 2],
   [
     "flow addresses",
     specPath,
-    (s) => s.replace("created:", "srs: [srs-000007]\ncreated:"),
-    "W_FORM",
+    "created:",
+    "srs: [srs-000007]\ncreated:",
+    "W_FORM: [reference-list-style]",
     0,
   ],
   [
     "forbidden type",
     intentPath,
-    (s) => s.replace("created:", "type: intent\ncreated:"),
-    "W_FORM",
+    "created:",
+    "type: intent\ncreated:",
+    "W_FORM: [derived-identity-fields]",
     0,
   ],
-  ["status enum", planPath, (s) => s.replace("status: draft", "status: done"), "W_FORM", 0],
-  ["missing Plan status", planPath, (s) => s.replace("status: draft\n", ""), "W_FORM", 0],
+  ["status enum", planPath, "status: draft", "status: done", "W_FORM: [state-fields]", 0],
+  ["missing Plan status", planPath, "status: draft\n", "", "W_FORM: [state-fields]", 0],
   [
     "missing Verification",
     intentPath,
-    (s) => s.replace("- Verification:", "- Method:"),
-    "W_FORM",
+    "- Verification:",
+    "- Method:",
+    "W_FORM: [criterion-verification]",
     0,
   ],
-  ["bad heading level", intentPath, (s) => s.replace("### AC-1:", "#### AC-1:"), "W_FORM", 1],
-  ["bad local number", intentPath, (s) => s.replace("### AC-1:", "### AC-01:"), "W_FORM", 1],
+  ["bad heading level", intentPath, "### AC-1:", "#### AC-1:", "W_FORM: [local-heading]", 1],
+  ["bad local number", intentPath, "### AC-1:", "### AC-01:", "W_FORM: [local-heading]", 1],
   [
     "bad wave execution",
     planPath,
-    (s) => s.replace("Execution: sequential", "Execution: concurrent"),
-    "W_FORM",
+    "Execution: sequential",
+    "Execution: concurrent",
+    "W_FORM: [wave-execution]",
     0,
   ],
   [
     "duplicate step",
     planPath,
-    (s) => s + "\n- [ ] P-1: Повторный шаг.\n",
+    /$/,
+    "\n- [ ] P-1: Повторный шаг.\n",
     "E_DUPLICATE_ID: [unique-local-id]",
     1,
   ],
-  ["bad step syntax", planPath, (s) => s.replace("- [ ] P-1:", "- [X] P-1:"), "W_FORM", 0],
+  ["bad step syntax", planPath, "- [ ] P-1:", "- [X] P-1:", "W_FORM: [step-declaration]", 0],
   [
     "unsupported supersedes",
     specPath,
-    (s) => s.replace("created:", "supersedes:\n  - change-000042/spec\ncreated:"),
-    "E_UNSUPPORTED",
+    "created:",
+    "supersedes:\n  - change-000042/spec\ncreated:",
+    "E_UNSUPPORTED: [supersedes-document-type]",
     2,
   ],
-];
-for (const [name, file, transform, code, status] of mutations) {
+] as const;
+for (const [name, file, from, to, code, status] of mutations) {
   void test(`schema: ${name}`, async (t) => {
     const root = await project(t);
-    await edit(root, file, transform);
-    const result = run(["validate"], root);
-    assert.equal(result.status, status, result.text);
-    assert(result.text.includes(code), result.text);
+    await edit(root, file, (s) => s.replace(from, to));
+    const result = await runMocked(t, ["validate"], root);
+    assert.equal(result.status, status, result.stderr);
+    assert(
+      result.stderr.split("\n").some((line) => line.startsWith(file + ":") && line.includes(code)),
+      result.stderr,
+    );
   });
 }
 
@@ -370,10 +380,14 @@ void test("symlinked documents fail without following external targets", async (
 
 void test("Plan coverage follows direct and same-change AC Covers edges under the selected profile", async (t) => {
   const root = await project(t);
-  const requirement = "change-000042/spec/R-1";
+  const requirement = "change-000042/spec/R-2";
   await edit(root, specPath, (s) =>
-    s.replace("## Requirements", "## Requirements\n\n### R-1: Колонки"),
+    s.replace(
+      "## Requirements",
+      "## Requirements\n\n### R-1: Колонки\n\nСохранить заголовок.\n\n### R-2: Строки",
+    ),
   );
+  await edit(root, planPath, (s) => s + "    - [change-000042/spec/R-1]\n");
   const validate = () => run(["validate"], root);
   assert.equal(validate().status, 0);
   await write(
@@ -383,7 +397,11 @@ void test("Plan coverage follows direct and same-change AC Covers edges under th
   );
   let result = validate();
   assert.equal(result.status, 1, result.text);
-  assert.match(result.text, /E_PLAN_COVERAGE.*R-1/);
+  assert.match(
+    result.stderr,
+    /E_PLAN_COVERAGE: \[plan-requirement-coverage\].*change-000042\/spec\/R-2/,
+  );
+  assert.doesNotMatch(result.stderr, /E_PLAN_COVERAGE:.*spec\/R-1/);
   await write(root, "viaferrata.toml", 'profile="strict"\nrequired_checks=[]');
   await edit(root, planPath, (s) => s + "\nУпоминание [" + requirement + "].\n");
   assert.equal(validate().status, 1);
@@ -800,6 +818,9 @@ void test("Depends on rejects self, cross-plan and cyclic edges", async (t) => {
       result.stderr.includes("[" + rule + "]") && result.stderr.includes(target),
       result.stderr,
     );
+    if (rule === "relation-cycle") {
+      assert.ok(result.stderr.includes(p + "1"), result.stderr);
+    }
   }
   await write(root, planPath, original + "- [ ] P-2: Затем\n" + depends(p + "1"));
   assert.equal(run(["validate"], root).status, 0);

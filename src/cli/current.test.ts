@@ -145,33 +145,28 @@ for (const profile of ["lite", "strict"]) {
     const before = await snapshot(root);
     for (const args of [[], [id], [first], [second]]) {
       const { stdout, stderr } = success(root, "current", ...args);
-      assert.equal(
-        stdout.includes("change-000001/spec/R-1 (in_progress) — modify"),
-        args[0] !== second,
-      );
-      assert.equal(
-        stdout.includes("change-000004/spec/R-1 (completed) — modify"),
-        args[0] !== second,
-      );
-      assert.equal(
-        stdout.includes("change-000001/spec/R-2 (in_progress) — add"),
-        args[0] !== first,
-      );
+      const rows = stdout.split("\n").filter((line) => line.includes("/spec/"));
+      const expected = [
+        `${first} — change-000001/spec/R-1 (in_progress) — modify`,
+        `${first} — change-000002/spec/R-1 (draft) — modify`,
+        `${first} — change-000004/spec/R-1 (completed) — modify`,
+        `${first} — change-000005/spec/R-1 (approved) — modify`,
+        `${first} — change-000006/spec/R-1 (blocked) — modify`,
+        `${second} — change-000001/spec/R-2 (in_progress) — add`,
+      ].filter((row) => row.startsWith(args[0] ?? ""));
+      assert.equal(rows.length, expected.length, stdout);
+      for (const prefix of expected) {
+        assert.ok(
+          rows.some((row) => row.startsWith(prefix + " — ")),
+          stdout,
+        );
+      }
       assert.match(
         stderr,
         /change-000001[/\\]spec.md:\d+:\d+ E_REFERENCE_SYNTAX: \[changes-syntax\]/,
       );
       assert.match(stderr, /может быть неполным/);
-      for (const [number, state] of [
-        [2, "draft"],
-        [5, "approved"],
-        [6, "blocked"],
-      ]) {
-        assert.equal(
-          stdout.includes(`change-00000${number}/spec/R-1 (${state}) — modify`),
-          args[0] !== second,
-        );
-      }
+
       assert.doesNotMatch(stdout + stderr, /change-000003|W_DELTA_CONFLICT/);
     }
     const invalid = run(["validate"], root);

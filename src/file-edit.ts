@@ -9,7 +9,11 @@ import { checkPath, writeAndClose } from "./filesystem.ts";
 export interface FileEditIO {
   lstat(file: string): Promise<Stats>;
   readFile(file: string): Promise<Buffer>;
-  open(file: string, flags: string): Promise<Pick<FileHandle, "writeFile" | "close" | "chmod">>;
+  open(
+    file: string,
+    flags: string,
+    mode?: number,
+  ): Promise<Pick<FileHandle, "writeFile" | "close" | "chmod">>;
   rename(from: string, to: string): Promise<void>;
   link(from: string, to: string): Promise<void>;
   unlink(file: string): Promise<void>;
@@ -86,7 +90,7 @@ export async function applyEdit(
   options: {
     command: "init" | "scope" | "complete";
     completed?: string[];
-    verifyInputs?: () => Promise<void>;
+    verifyInputs?: (temporary: string) => Promise<void>;
   },
 ) {
   const temporary = path.join(
@@ -98,7 +102,8 @@ export async function applyEdit(
 
   try {
     await checkPath(path.dirname(edit.file), false, io);
-    const handle = await io.open(temporary, "wx");
+    // Keep replacement data private until the original permissions are restored.
+    const handle = await io.open(temporary, "wx", edit.before ? 0o600 : undefined);
     opened = true;
     await writeAndClose(handle, async () => {
       await handle.writeFile(edit.after);
@@ -107,7 +112,7 @@ export async function applyEdit(
       }
     });
 
-    await options.verifyInputs?.();
+    await options.verifyInputs?.(temporary);
     await unchanged(edit, io);
     // Rename replaces only a previously checked file. Link publishes a new file exclusively.
     if (edit.before) {
