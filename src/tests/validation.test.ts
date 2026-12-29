@@ -204,8 +204,8 @@ void test("BOM and CRLF accepted without rewriting", async (t) => {
 
 void test("a scalar containing << is not a merge key; standard string tags remain valid YAML", async (t) => {
   const root = await project(t);
-  await edit(root, specPath, (s) => s.replace("status: draft", 'status: draft\nexample: "<<"'));
-  await edit(root, intentPath, (s) => s.replace("status: draft", "status: !!str draft"));
+  await edit(root, specPath, (s) => s.replace("created:", 'example: "<<"\ncreated:'));
+  await edit(root, intentPath, (s) => s.replace("id:", "id: !!str"));
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
 });
@@ -251,40 +251,28 @@ const mutations: [string, string, (source: string) => string, string, number][] 
   [
     "duplicate YAML key",
     intentPath,
-    (s) => s.replace("status: draft", "status: draft\nstatus: approved"),
+    (s) => s.replace("created:", "created: 2026-11-10\ncreated:"),
     "E_YAML",
     1,
   ],
-  [
-    "anchor",
-    intentPath,
-    (s) => s.replace("status: draft", "status: &state draft"),
-    "E_UNSUPPORTED",
-    2,
-  ],
-  [
-    "custom tag",
-    intentPath,
-    (s) => s.replace("status: draft", "status: !state draft"),
-    "E_UNSUPPORTED",
-    2,
-  ],
+  ["anchor", intentPath, (s) => s.replace("id:", "id: &state"), "E_UNSUPPORTED", 2],
+  ["custom tag", intentPath, (s) => s.replace("id:", "id: !state"), "E_UNSUPPORTED", 2],
   [
     "flow addresses",
     specPath,
-    (s) => s.replace("status: draft", "status: draft\nsrs: [srs-000007]"),
+    (s) => s.replace("created:", "srs: [srs-000007]\ncreated:"),
     "W_FORM",
     0,
   ],
   [
     "forbidden type",
     intentPath,
-    (s) => s.replace("status: draft", "status: draft\ntype: intent"),
+    (s) => s.replace("created:", "type: intent\ncreated:"),
     "W_FORM",
     0,
   ],
-  ["execution enum", planPath, (s) => s.replace("not_started", "done"), "W_FORM", 0],
-  ["missing execution", planPath, (s) => s.replace("execution: not_started\n", ""), "W_FORM", 0],
+  ["status enum", planPath, (s) => s.replace("status: draft", "status: done"), "W_FORM", 0],
+  ["missing Plan status", planPath, (s) => s.replace("status: draft\n", ""), "W_FORM", 0],
   [
     "missing Verification",
     intentPath,
@@ -312,7 +300,7 @@ const mutations: [string, string, (source: string) => string, string, number][] 
   [
     "unsupported supersedes",
     specPath,
-    (s) => s.replace("status: draft", "status: draft\nsupersedes:\n  - change-000042/spec"),
+    (s) => s.replace("created:", "supersedes:\n  - change-000042/spec\ncreated:"),
     "E_UNSUPPORTED",
     2,
   ],
@@ -340,12 +328,9 @@ void test("completed plans preserve typed document references", async (t) => {
     '---\nid: adr-000001\nstatus: approved\ncreated: "2026-11-10"\nupdated: "2026-11-10"\n---\n# Решение\n',
   );
   await edit(root, intentPath, (s) =>
-    s.replace(
-      "status: draft",
-      "status: draft\nresearch:\n  - research-000001\nadr:\n  - adr-000001",
-    ),
+    s.replace("created:", "research:\n  - research-000001\nadr:\n  - adr-000001\ncreated:"),
   );
-  await edit(root, planPath, (s) => s.replace("not_started", "completed"));
+  await edit(root, planPath, (s) => s.replace("status: draft", "status: completed"));
   const result = run(["validate"], root);
   assert.equal(result.status, 0, result.text);
   assert.match(result.stdout, /не подтверждает согласование человеком и не запускает тесты/);
@@ -354,7 +339,7 @@ void test("completed plans preserve typed document references", async (t) => {
 void test("wrong YAML target type and a missing standalone document are diagnosed", async (t) => {
   const root = await project(t);
   await edit(root, intentPath, (s) =>
-    s.replace("status: draft", "status: draft\nresearch:\n  - srs-000007\nadr:\n  - adr-099999"),
+    s.replace("created:", "research:\n  - srs-000007\nadr:\n  - adr-099999\ncreated:"),
   );
   const result = run(["validate"], root);
   assert.equal(result.status, 1);
@@ -444,7 +429,7 @@ void test("coverage uses declared Covers in the same working bundle and preserve
     s.replace("[change-000043/intent/AC-1]", "[change-000042/spec/R-1]"),
   );
   await edit(root, "viaferrata/changes/change-000043/plan.md", (s) =>
-    s.replace("not_started", "cancelled"),
+    s.replace("status: draft", "status: completed"),
   );
   await fs.mkdir(path.join(root, "viaferrata/archive/changes"), { recursive: true });
   await fs.rename(other, path.join(root, "viaferrata/archive/changes/change-000043"));
@@ -496,15 +481,13 @@ void test("form warnings preserve distinct rule IDs and apply only to working do
 
 void test("archive skips unknown metadata fields but still validates reference lists", async (t) => {
   const root = await project(t);
-  await edit(root, specPath, (s) =>
-    s.replace("status: draft", "status: draft\nextra: value\nsrs: bad"),
-  );
+  await edit(root, specPath, (s) => s.replace("created:", "extra: value\nsrs: bad\ncreated:"));
   const working = run(["validate"], root);
   assert.equal(working.status, 1, working.text);
   assert.match(working.stderr, /W_FORM: \[known-metadata-fields\].*extra/);
   assert.match(working.stderr, /E_REFERENCE_SYNTAX: \[reference-list\] srs/);
 
-  await edit(root, planPath, (s) => s.replace("execution: not_started", "execution: cancelled"));
+  await edit(root, planPath, (s) => s.replace("status: draft", "status: completed"));
   const archive = path.join(root, "viaferrata/archive/changes");
   await fs.mkdir(archive, { recursive: true });
   await fs.rename(path.join(root, path.dirname(specPath)), path.join(archive, "change-000042"));
@@ -535,7 +518,7 @@ void test("wave diagnostics identify each independent violation", async (t) => {
   }
 });
 
-void test("archive location and execution violations are independent", async (t) => {
+void test("archive location and Plan status violations are independent", async (t) => {
   const root = await project(t);
   const archive = path.join(root, "viaferrata/archive/changes/change-000042");
   await fs.mkdir(archive, { recursive: true });
@@ -547,10 +530,10 @@ void test("archive location and execution violations are independent", async (t)
       }
     }
     const file = split ? planPath : path.relative(root, path.join(archive, "plan.md"));
-    for (const execution of ["cancelled", "not_started"]) {
-      await edit(root, file, (s) => s.replace(/^execution: .+$/m, `execution: ${execution}`));
+    for (const status of ["completed", "draft", "approved", "in_progress", "blocked"]) {
+      await edit(root, file, (s) => s.replace(/^status: .+$/m, `status: ${status}`));
       const result = run(["validate"], root);
-      const open = execution === "not_started";
+      const open = status !== "completed";
       assert.equal(result.status, split || open ? 1 : 0, result.text);
       assert.equal(result.stderr.includes("E_ARCHIVE_STATE: [archive-change-location]"), split);
       assert.equal(result.stderr.includes("E_ARCHIVE_STATE: [archive-change-execution]"), open);
@@ -620,7 +603,7 @@ void test("issue checks URL syntax and list shape in both profiles and locations
     "https://@tracker",
     "http://tracker/\u0080",
   ];
-  await edit(root, planPath, (s) => s.replace("not_started", "completed"));
+  await edit(root, planPath, (s) => s.replace("status: draft", "status: completed"));
   for (const archived of [false, true]) {
     const dir = "viaferrata/archive/changes/change-000042";
     if (archived) {
@@ -629,7 +612,7 @@ void test("issue checks URL syntax and list shape in both profiles and locations
     }
     const file = archived ? dir + "/intent.md" : intentPath;
     const setIssue = (value: string) =>
-      write(root, file, original.replace("status:", "issue:" + value + "\nstatus:"));
+      write(root, file, original.replace("created:", "issue:" + value + "\ncreated:"));
     for (const profile of ["lite", "strict"]) {
       await write(root, "viaferrata.toml", `profile = "${profile}"\n`);
       const config = await loadConfig(root);
@@ -669,7 +652,7 @@ void test("issue checks URL syntax and list shape in both profiles and locations
     await setIssue("\n  - " + url);
     const wrong = archived ? dir + "/spec.md" : specPath;
     const spec = await fs.readFile(path.join(root, wrong), "utf8");
-    await write(root, wrong, spec.replace("status:", "issue:\n  - " + url + "\nstatus:"));
+    await write(root, wrong, spec.replace("created:", "issue:\n  - " + url + "\ncreated:"));
     const result = await validateProject(await loadConfig(root));
     assert.deepEqual(
       result.diagnostics.map((d) => [d.file, d.ruleId, d.code]),
@@ -694,7 +677,7 @@ void test("srs requires a Spec and a list of existing whole SRS documents", asyn
       ["\n  - change-000042", "reference-type", "E_FIELD"],
       ["\n  - srs-000008", "reference-target", "E_REFERENCE_TARGET"],
     ] as const) {
-      await write(root, specPath, original.replace("status:", "srs:" + value + "\nstatus:"));
+      await write(root, specPath, original.replace("created:", "srs:" + value + "\ncreated:"));
       const result = await validateProject(config);
       const issue = result.diagnostics.find((d) => d.ruleId === rule && d.file === specPath);
       assert.equal(issue?.code, code, value);
@@ -706,7 +689,7 @@ void test("srs requires a Spec and a list of existing whole SRS documents", asyn
     }
   }
   await write(root, specPath, original);
-  await edit(root, intentPath, (s) => s.replace("status:", "srs:\n  - srs-000007\nstatus:"));
+  await edit(root, intentPath, (s) => s.replace("created:", "srs:\n  - srs-000007\ncreated:"));
   const result = await validateProject(await loadConfig(root));
   assert(
     result.diagnostics.some(
@@ -767,7 +750,7 @@ void test("scenario coverage follows typed incoming edges from the same change",
     s.replace("  - [" + requirement + "]", "  - Пример [" + requirement + "]"),
   );
   await edit(root, planPath, (s) =>
-    s.replace("status:", "extra:\n  - " + requirement + "\nstatus:"),
+    s.replace("created:", "extra:\n  - " + requirement + "\ncreated:"),
   );
   const uncovered = await validate();
   assert(!uncovered.incoming.get(requirement)?.some((edge) => edge.kind === "extra"));
@@ -850,7 +833,7 @@ void test("supersedes cycles are independent of other incoming references", asyn
 void test("typed links in an older form keep their identity in working and archived documents", async (t) => {
   const root = await project(t);
   await edit(root, intentPath, (s) => s.replace("## Acceptance Criteria", "## Criteria"));
-  await edit(root, planPath, (s) => s.replace("not_started", "cancelled"));
+  await edit(root, planPath, (s) => s.replace("status: draft", "status: completed"));
   let directory = path.dirname(intentPath);
   for (const archived of [false, true]) {
     if (archived) {

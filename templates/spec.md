@@ -1,6 +1,5 @@
 ---
 id: "{{change_id}}/spec"
-status: draft
 created: "{{date}}"
 updated: "{{date}}"
 # guidance: раскомментируйте нужные связи и подставьте допустимые адреса.

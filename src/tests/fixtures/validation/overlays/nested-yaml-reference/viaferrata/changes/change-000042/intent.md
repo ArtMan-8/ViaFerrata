@@ -1,6 +1,5 @@
 ---
 id: change-000042/intent
-status: draft
 research:
   - [research-000001]
 created: "2026-11-10"

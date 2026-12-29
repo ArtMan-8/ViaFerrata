@@ -1,9 +1,8 @@
 ---
 id: "change-000006/plan"
-status: "approved"
+status: "completed"
 created: "2026-11-22"
 updated: "2026-11-22"
-execution: "completed"
 ---
 
 # Покрытие требований шагами Plan

@@ -1,7 +1,6 @@
 ---
 id: change-000003/plan
-status: approved
-execution: completed
+status: completed
 created: "2026-11-13"
 updated: "2026-11-14"
 ---

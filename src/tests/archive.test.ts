@@ -15,7 +15,11 @@ import { exitCode } from "../diagnostics.ts";
 import { requireDocumentIdentity } from "../documents/metadata.ts";
 import { project, write, snapshot, edit, run, runMocked } from "./helpers.ts";
 
-function document(id: string, body: string, fields = "status: approved\n") {
+function document(
+  id: string,
+  body: string,
+  fields = id.startsWith("change-") ? "" : "status: approved\n",
+) {
   return `---\nid: ${id}\n${fields}created: "2026-11-21"\nupdated: "2026-11-21"\n---\n# Экспорт\n\n${body}\n`;
 }
 const srs =
@@ -24,18 +28,14 @@ function changes(operation: string, target = "srs-000001/R-1") {
   return `## Requirements\n\n### R-1: CSV\n\n- Changes:\n  - ${operation} [${target}]`;
 }
 
-async function bundle(root: string, location: string, execution: string, body: string) {
+async function bundle(root: string, location: string, status: string, body: string) {
   const id = location.split("/").at(-1)!;
   await write(root, `${location}/intent.md`, document(`${id}/intent`, "## Goal\nЭкспорт."));
   await write(root, `${location}/spec.md`, document(`${id}/spec`, body));
   await write(
     root,
     `${location}/plan.md`,
-    document(
-      `${id}/plan`,
-      "## Steps\nПроверить экспорт.",
-      `status: approved\nexecution: ${execution}\n`,
-    ),
+    document(`${id}/plan`, "## Steps\nПроверить экспорт.", `status: ${status}\n`),
   );
 }
 async function check(root: string) {
@@ -76,7 +76,7 @@ for (const documentsRoot of ["viaferrata", "process/docs"]) {
 void test("future add does not exempt ordinary links; malformed operation and ordinary link still fail", async (t) => {
   const root = await project(t, false);
   const location = "viaferrata/changes/change-000001";
-  await bundle(root, location, "not_started", changes("add"));
+  await bundle(root, location, "draft", changes("add"));
   assert.equal(exitCode((await check(root)).diagnostics), 0);
   await edit(root, `${location}/spec.md`, (s) => s + "\n[srs-000001/R-1]\n");
   assert((await check(root)).diagnostics.some((d) => d.code === "E_REFERENCE_TARGET"));
@@ -140,7 +140,6 @@ void test("historical SRS addresses survive removal without a matching change", 
   const archived = "viaferrata/archive/changes/change-000001";
   await bundle(root, archived, "completed", changes("add") + "\n\n[srs-000001/S-2]");
   await bundle(root, "viaferrata/changes/change-000002", "completed", body);
-  await bundle(root, "viaferrata/changes/change-000003", "cancelled", body);
 
   const result = await check(root);
   assert.deepEqual(
@@ -179,11 +178,7 @@ void test("historical references still require valid addresses and whole documen
 
 void test("current archive references warn with purpose; same-type supersedes does not", async (t) => {
   const root = await project(t, false);
-  await write(
-    root,
-    "viaferrata/archive/specs/old.md",
-    document("srs-000001", srs, "status: superseded\n"),
-  );
+  await write(root, "viaferrata/archive/specs/old.md", document("srs-000001", srs));
   await write(
     root,
     "viaferrata/specs/new.md",
@@ -202,19 +197,54 @@ void test("current archive references warn with purpose; same-type supersedes do
   assert((await check(root)).diagnostics.some((d) => d.code === "E_REFERENCE_TARGET"));
 });
 
-for (const [category, type, allowed] of [
-  ["specs", "srs", ["cancelled", "superseded"]],
-  ["adr", "adr", ["cancelled", "superseded"]],
-  ["research", "research", ["completed", "cancelled", "superseded"]],
+void test("an ADR names its predecessors and cannot replace itself or an SRS", async (t) => {
+  const root = await project(t, false);
+  const previous = ["adr-000001", "adr-000002"];
+  for (const id of previous) {
+    await write(root, `viaferrata/archive/adr/${id}.md`, document(id, "Прежнее решение."));
+  }
+  const successor = "adr-000003";
+  const file = "viaferrata/adr/current.md";
+  const writeAdr = (ids: string[]) =>
+    write(
+      root,
+      file,
+      document(
+        successor,
+        "Общее решение.",
+        "status: approved\nsupersedes:\n  - " + ids.join("\n  - ") + "\n",
+      ),
+    );
+  await writeAdr(previous);
+  const result = await check(root);
+  assert.equal(exitCode(result.diagnostics), 0);
+  for (const id of previous) {
+    assert.deepEqual(result.incoming.get(id), [{ source: successor, kind: "supersedes" }]);
+  }
+  await write(root, requirements, document("srs-000001", srs));
+  await writeAdr([successor, "srs-000001"]);
+  const invalid = await check(root);
+  assert(invalid.diagnostics.some((d) => d.ruleId === "relation-self"));
+  assert(invalid.diagnostics.some((d) => d.ruleId === "reference-type"));
+  assert(!invalid.incoming.has(successor));
+  assert(!invalid.incoming.has("srs-000001"));
+});
+
+for (const [category, type, expected] of [
+  ["specs", "srs", "approved"],
+  ["adr", "adr", "approved"],
+  ["research", "research", "completed"],
 ] as const) {
   void test(`archive final states and minimal shape: ${type}`, async (t) => {
     const root = await project(t, false);
     const file = `viaferrata/archive/${category}/old.md`;
     for (const status of [
-      ...allowed,
-      ...allowed.map((state) => `[${state}]`),
-      "draft",
       "approved",
+      "completed",
+      `[${expected}]`,
+      "draft",
+      "cancelled",
+      "superseded",
     ]) {
       await write(
         root,
@@ -226,7 +256,7 @@ for (const [category, type, allowed] of [
         ),
       );
       const result = await check(root);
-      const valid = (allowed as readonly string[]).includes(status);
+      const valid = status === expected;
       assert.equal(exitCode(result.diagnostics), valid ? 0 : 1, status);
       assert.equal(
         result.diagnostics.some((d) => d.code === "E_ARCHIVE_STATE" && d.file === file),
@@ -240,19 +270,11 @@ for (const [category, type, allowed] of [
 void test("archive retains duplicate, YAML, location and reference integrity errors", async (t) => {
   const root = await project(t, false);
   await write(root, "viaferrata/specs/export.md", document("srs-000001", srs));
-  await write(
-    root,
-    "viaferrata/archive/specs/export.md",
-    document("srs-000001", srs, "status: cancelled\n"),
-  );
+  await write(root, "viaferrata/archive/specs/export.md", document("srs-000001", srs));
   assert((await check(root)).diagnostics.some((d) => d.code === "E_DUPLICATE_ID"));
   await write(root, "viaferrata/archive/specs/broken.md", "---\nid: [\n---\n");
   assert((await check(root)).diagnostics.some((d) => d.code === "E_YAML"));
-  await write(
-    root,
-    "viaferrata/archive/specs/wrong.md",
-    document("adr-000002", "[adr-000099]", "status: cancelled\n"),
-  );
+  await write(root, "viaferrata/archive/specs/wrong.md", document("adr-000002", "[adr-000099]"));
   const result = await check(root);
   assert(result.diagnostics.some((d) => d.code === "E_LOCATION"));
   assert(result.diagnostics.some((d) => d.code === "E_REFERENCE_TARGET"));
@@ -260,11 +282,7 @@ void test("archive retains duplicate, YAML, location and reference integrity err
 
 void test("the same missing section warns outside archive; active placeholders remain errors", async (t) => {
   const root = await project(t, false);
-  const text = document(
-    "srs-000001",
-    "## Requirements\n\n### R-1: JSON\nJSON обязателен.",
-    "status: cancelled\n",
-  );
+  const text = document("srs-000001", "## Requirements\n\n### R-1: JSON\nJSON обязателен.");
   await write(root, "viaferrata/specs/old.md", text);
   assert((await check(root)).diagnostics.some((d) => d.code === "W_FORM"));
   await fs.mkdir(path.join(root, "viaferrata/archive/specs"), { recursive: true });
@@ -352,7 +370,7 @@ void test("unknown metadata fields do not create links in any document type", as
       await write(
         root,
         `${prefix}/${dir}/export.md`,
-        document(id, "Экспорт.", "status: cancelled\n"),
+        document(id, "Экспорт.", dir === "research" ? "status: completed\n" : undefined),
       );
     }
 
@@ -360,7 +378,7 @@ void test("unknown metadata fields do not create links in any document type", as
     assert.equal(documents.length, 6);
     for (const value of ["value", "[]", "[srs-999999]"]) {
       for (const doc of documents) {
-        await write(root, doc.file, doc.raw.replace("status:", `extra: ${value}\nstatus:`));
+        await write(root, doc.file, doc.raw.replace("created:", `extra: ${value}\ncreated:`));
       }
       const before = await snapshot(root);
       const result = await check(root);
@@ -396,11 +414,11 @@ void test("issue indexes exact URL strings once per Intent across archiving", as
   await bundle(root, work, "completed", "## Requirements\nЭкспорт.");
   const list = (urls: string[]) => "issue:\n" + urls.map((link) => "  - " + link + "\n").join("");
   await edit(root, work + "/intent.md", (s) =>
-    s.replace("status:", list([url, url, url, ...distinct.slice(1)]) + "status:"),
+    s.replace("created:", list([url, url, url, ...distinct.slice(1)]) + "created:"),
   );
   await edit(root, "viaferrata/changes/change-000042/intent.md", (s) =>
     s
-      .replace("status:", list([url]) + "status:")
+      .replace("created:", list([url]) + "created:")
       .replace("## Context", `## Context\n\n[Справка](${context})`),
   );
   for (const archived of [false, true]) {
@@ -440,11 +458,7 @@ void test("issue indexes exact URL strings once per Intent across archiving", as
 void test("duplicate Intent files keep one issue edge and still fail ID validation", async (t) => {
   const root = await project(t, false);
   const url = "https://tracker.invalid/t/42";
-  const intent = document(
-    change + "/intent",
-    "## Goal\nЭкспорт.",
-    "status: approved\nissue:\n  - " + url + "\n",
-  );
+  const intent = document(change + "/intent", "## Goal\nЭкспорт.", "issue:\n  - " + url + "\n");
   await write(root, work + "/intent.md", intent);
   await write(root, archive + "/intent.md", intent);
   const result = await check(root);
@@ -455,11 +469,7 @@ void test("duplicate Intent files keep one issue edge and still fail ID validati
 void test("metadata links survive archiving without changing current or requirement edges", async (t) => {
   const root = await project(t, false);
   await write(root, requirements, document("srs-000001", srs));
-  await write(
-    root,
-    "viaferrata/archive/specs/old.md",
-    document("srs-000002", srs, "status: superseded\n"),
-  );
+  await write(root, "viaferrata/archive/specs/old.md", document("srs-000002", srs));
   await write(root, "viaferrata/adr/export.md", document("adr-000001", "Решение."));
   await write(
     root,
@@ -470,7 +480,7 @@ void test("metadata links survive archiving without changing current or requirem
   const before = currentReport(await check(root), "srs-000001/R-2");
   await edit(root, spec, (s) =>
     s.replace(
-      "status:",
+      "created:",
       [
         "srs:",
         "  - srs-000001",
@@ -480,7 +490,7 @@ void test("metadata links survive archiving without changing current or requirem
         "  - adr-000001",
         "research:",
         "  - research-000001",
-        "status:",
+        "created:",
       ].join("\n"),
     ),
   );
@@ -525,7 +535,7 @@ void test("future srs requires a valid add in the same Spec for that document", 
     root,
     spec,
     (s) =>
-      s.replace("status:", "srs:\n  - srs-000001\n  - srs-000002\nstatus:") + "\n[srs-000001]\n",
+      s.replace("created:", "srs:\n  - srs-000001\n  - srs-000002\ncreated:") + "\n[srs-000001]\n",
   );
   await bundle(
     root,
@@ -567,7 +577,7 @@ void test("srs coverage warns once per missing document in working Specs only", 
   assert(issues.every((d) => d.code === "W_FORM" && d.file === spec));
   assert.equal(exitCode((await check(root)).diagnostics), 0);
   await edit(root, spec, (s) =>
-    s.replace("status:", "srs:\n  - srs-000001\n  - srs-000003\nstatus:"),
+    s.replace("created:", "srs:\n  - srs-000001\n  - srs-000003\ncreated:"),
   );
   const partial = await warnings();
   assert.equal(partial.length, 1);
@@ -585,35 +595,58 @@ void test("srs coverage warns once per missing document in working Specs only", 
 });
 
 for (const location of [work, archive]) {
-  void test(`only scalar execution marks a final Plan at ${location}`, async (t) => {
+  void test(`only scalar completed status marks a final Plan at ${location}`, async (t) => {
     const root = await project(t, false);
-    await write(root, "viaferrata/specs/export.md", document("srs-000001", srs));
-    for (const state of ["completed", "cancelled"]) {
-      for (const execution of [state, `[${state}]`]) {
-        await bundle(
-          root,
-          location,
-          execution,
-          "## Requirements\n\n### R-1: CSV\n[srs-000001/R-1]",
-        );
-        const { diagnostics } = await check(root);
-        const valid = execution === state;
-        assert.equal(exitCode(diagnostics), valid ? 0 : 1, execution);
-        const codes = diagnostics
-          .filter((d) => d.code !== "W_FORM" || d.message.includes("execution"))
-          .map((d) => d.code);
-        assert.deepEqual(
-          codes,
-          valid
-            ? []
-            : location === archive
-              ? ["E_ARCHIVE_STATE"]
-              : ["W_FORM", "E_REFERENCE_TARGET"],
-        );
-      }
+    await write(root, requirements, document("srs-000001", srs));
+    for (const status of [
+      "draft",
+      "approved",
+      "in_progress",
+      "blocked",
+      "completed",
+      "[completed]",
+      "cancelled",
+    ]) {
+      await bundle(root, location, status, "## Requirements\n\n### R-1: CSV\n[srs-000001/R-1]");
+      const { diagnostics } = await check(root);
+      const valid = status === "completed";
+      assert.equal(exitCode(diagnostics), valid ? 0 : 1, status);
+      assert.deepEqual(
+        diagnostics.filter((d) => d.code !== "W_FORM").map((d) => d.code),
+        valid ? [] : [location === archive ? "E_ARCHIVE_STATE" : "E_REFERENCE_TARGET"],
+      );
     }
   });
+  void test(`no change document can supersede another at ${location}`, async (t) => {
+    const root = await project(t, false);
+    await bundle(root, location, "completed", "## Requirements\nЭкспорт.");
+    for (const type of ["intent", "spec", "plan"]) {
+      await edit(root, `${location}/${type}.md`, (s) =>
+        s.replace("created:", `supersedes:\n  - change-000002/${type}\ncreated:`),
+      );
+    }
+    const { diagnostics } = await check(root);
+    assert.deepEqual(
+      diagnostics.filter((d) => d.ruleId === "supersedes-document-type").map((d) => d.code),
+      Array(3).fill("E_UNSUPPORTED"),
+    );
+  });
 }
+
+void test("completed Research keeps current references until archived", async (t) => {
+  const root = await project(t, false);
+  await write(root, requirements, document("srs-000001", srs));
+  const file = "research/export.md";
+  await write(
+    root,
+    "viaferrata/" + file,
+    document("research-000001", "[srs-000001/R-1]", "status: completed\n"),
+  );
+  assert((await check(root)).diagnostics.some((d) => d.code === "E_REFERENCE_TARGET"));
+  await fs.mkdir(path.join(root, "viaferrata/archive/research"), { recursive: true });
+  await fs.rename(path.join(root, "viaferrata", file), path.join(root, "viaferrata/archive", file));
+  assert.deepEqual((await check(root)).diagnostics, []);
+});
 
 function csv(text: string) {
   return document(
@@ -696,7 +729,7 @@ ${permit ? "При прерывании вернуть известный Intent
       "## Change Boundaries\nЭкспорт пары.\n\n" +
         changes(operation) +
         "\n\n## Definition of Done\n\nПара экспортируется.",
-      "status: approved\nsrs:\n  - srs-000001\n",
+      "srs:\n  - srs-000001\n",
     ),
   );
   await write(
@@ -724,13 +757,13 @@ Execution: sequential
 - [ ] P-1: Проверить пару.
   - Covers:
     - [${change}/intent/AC-1]`,
-      "status: approved\nexecution: not_started # keep\n",
+      "status: approved # keep\n",
     ).replaceAll("\n", "\r\n"),
   );
   const config = await loadConfig(root);
   await checkScope(config, change, "record");
   await checkScope(config, change, "check");
-  await edit(root, plan, (s) => s.replace("not_started", "in_progress"));
+  await edit(root, plan, (s) => s.replace("approved", "in_progress"));
   await verifyExport(root, 1);
   return { root, config };
 }
@@ -912,47 +945,31 @@ void test("future SRS can be queried before creation and must be approved before
 void test("removing the last R requires keeping the final SRS in the archive", async (t) => {
   const { root, config } = await consumer(t, "remove");
   const complete = () => completeChange(config, change, () => {});
-  const last = document("srs-000001", srs.replace("R-2", "R-1"), "status: cancelled\n");
+  const last = document("srs-000001", srs.replace("R-2", "R-1"));
   const saved = path.join(root, local, "saved.md");
   await fs.rename(path.join(root, requirements), saved);
   await assert.rejects(complete, { code: "E_REFERENCE_TARGET" });
   await write(root, "viaferrata/archive/specs/export.md", last.replace("R-1", "R-2"));
   await assert.rejects(complete, { code: "E_COMPLETION_BLOCKED" });
+  await write(root, "viaferrata/archive/specs/export.md", last.replace("approved", "draft"));
+  assert((await check(root)).diagnostics.some((d) => d.code === "E_ARCHIVE_STATE"));
+  await assert.rejects(complete, { code: "E_COMPLETION_BLOCKED" });
   await write(root, "viaferrata/archive/specs/export.md", last);
   await complete();
 });
 
-void test("a cancelled add in an existing SRS retains the unused address", async (t) => {
+void test("future adds do not reserve IDs after discarding an uncommitted change", async (t) => {
   const root = await project(t, false);
-  await write(root, requirements, csv(""));
-  await bundle(root, archive, "cancelled", changes("add"));
-  const result = await check(root);
-  assert.deepEqual(result.diagnostics, []);
-  assert.deepEqual(result.incoming.get("srs-000001/R-1"), [
-    { source: change + "/spec/R-1", kind: "Changes", operation: "add" },
-  ]);
-});
-
-void test("only cancelled adds reserve uncreated SRS numbers, including after archiving", async (t) => {
-  for (const [location, state, expected] of [
-    [work, "in_progress", 1],
-    [work, "cancelled", 2],
-    [archive, "cancelled", 2],
-  ] as const) {
-    const root = await project(t, false);
-    await bundle(root, location, state, changes("add"));
-    await edit(root, location + "/spec.md", (s) =>
-      s.replace("status:", "srs:\n  - srs-000001\nstatus:"),
-    );
-    const result = await check(root);
-    assert.equal(exitCode(result.diagnostics), 0);
-    assert.deepEqual(
-      result.diagnostics.filter((d) => d.code !== "W_FORM"),
-      [],
-    );
-    const draft = await createDraft(await loadConfig(root), "srs", "Проверка");
-    assert.equal(draft.id, "srs-00000" + expected);
-  }
+  await bundle(root, work, "in_progress", changes("add"));
+  await edit(root, spec, (s) => s.replace("created:", "srs:\n  - srs-000001\ncreated:"));
+  assert.equal(exitCode((await check(root)).diagnostics), 0);
+  const config = await loadConfig(root);
+  assert.equal((await createDraft(config, "srs", "Проверка")).id, "srs-000001");
+  assert.equal((await createDraft(config, "change", "Вторая")).id, "change-000002");
+  await fs.rename(path.join(root, "viaferrata/specs"), path.join(root, "discarded-specs"));
+  await fs.rename(path.join(root, "viaferrata/changes"), path.join(root, "discarded"));
+  assert.equal((await createDraft(config, "srs", "После отмены")).id, "srs-000001");
+  assert.equal((await createDraft(config, "change", "Новая")).id, "change-000001");
 });
 
 for (const eol of ["\n", "\r\n"]) {
@@ -971,7 +988,7 @@ for (const eol of ["\n", "\r\n"]) {
       await complete();
       const raw = await fs.readFile(absolute, "utf8");
       const metadata = requireDocumentIdentity({ file: plan, raw }, change + "/plan");
-      assert.equal(metadata.fields.execution, "completed");
+      assert.equal(metadata.fields.status, "completed");
       assert.equal(raw, original.replace(/'in_progress'|in_progress/, "completed"));
       const before = await snapshot(path.dirname(absolute));
       assert.match(await complete(), /уже completed/);
@@ -983,7 +1000,7 @@ for (const eol of ["\n", "\r\n"]) {
 for (const [field, value, code] of [
   ["id", "[", "E_YAML"],
   ["id", "change-000002/plan", "E_LOCATION"],
-  ["execution", "blocked", "E_FIELD"],
+  ["status", "blocked", "E_FIELD"],
 ]) {
   void test(`complete rejects a corrupt prepared Plan: ${field} = ${value}`, async (t) => {
     const { root } = await consumer(t, "modify");

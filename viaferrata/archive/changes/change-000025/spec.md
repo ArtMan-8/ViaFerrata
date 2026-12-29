@@ -1,6 +1,5 @@
 ---
 id: "change-000025/spec"
-status: approved
 created: "2026-12-16"
 updated: "2026-12-28"
 srs:

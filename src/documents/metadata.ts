@@ -6,7 +6,7 @@ import { identityRules } from "../rules/identity.ts";
 import { metadataRules } from "../rules/metadata.ts";
 import { referenceRules } from "../rules/reference.ts";
 import { SourceDiagnostics } from "./diagnostics.ts";
-import { identity, statuses, executions } from "./schema.ts";
+import { identity, statuses } from "./schema.ts";
 import type { DocumentSource, DocumentMetadata, Reference, Result } from "./types.ts";
 
 interface FrontMatter {
@@ -218,26 +218,30 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
     field("updated", metadataRules.chronologicalDates, "updated раньше created; исправьте дату.");
   }
 
-  for (const key of ["status", "execution"]) {
-    const required = key === "status" || type === "plan";
-    const value = front.value.fields[key];
-    if (!required && value !== undefined) {
-      field(key, metadataRules.stateFields, `${key} не разрешён для ${type}; удалите поле.`);
-    }
+  const allowed = statuses[type];
+  const { fields } = front.value;
+  if (Object.hasOwn(fields, "execution")) {
+    field(
+      "execution",
+      metadataRules.stateFields,
+      "Поле execution устарело. Состояние change задаёт status в Plan.",
+    );
+  }
 
-    if (required && typeof value !== "string") {
-      field(key, metadataRules.stateFields, `Требуется строковое поле ${key}.`);
-    } else if (required && typeof value === "string") {
-      const values =
-        key === "execution"
-          ? executions
-          : type === "research"
-            ? ["draft", "completed", "superseded", "cancelled"]
-            : statuses;
-      if (!values.includes(value)) {
-        field(key, metadataRules.stateFields, `${key}: допустимо ${values.join(", ")}.`);
-      }
+  if (!allowed.length) {
+    if (Object.hasOwn(fields, "status")) {
+      field(
+        "status",
+        metadataRules.stateFields,
+        `Поле status не разрешено для ${type}. Укажите статус change в Plan.`,
+      );
     }
+  } else if (typeof fields.status !== "string" || !allowed.includes(fields.status)) {
+    field(
+      "status",
+      metadataRules.stateFields,
+      `Для ${type} требуется status со значением ${allowed.join(", ")}.`,
+    );
   }
 
   for (const key of ["issue", "srs", "research", "adr", "supersedes"]) {
@@ -245,8 +249,9 @@ export function parseDocumentMetadata(source: DocumentSource): Result<DocumentMe
       continue;
     }
 
-    if (key === "supersedes" && !["intent", "srs", "research", "adr"].includes(type)) {
+    if (key === "supersedes" && front.value.identity.change) {
       field(key, metadataRules.supersedesDocumentType, `supersedes для ${type} не поддерживается.`);
+      continue;
     }
 
     if (key === "issue" && type !== "intent") {

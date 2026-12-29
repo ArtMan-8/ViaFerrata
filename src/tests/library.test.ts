@@ -24,7 +24,7 @@ void test("all six generated forms retain their structure and links after fillin
     if (file.endsWith("/spec.md")) {
       expected.add("srs");
       assert.match(raw, /^# srs:\n#   - srs-\d{6}$/m);
-    } else if (!file.endsWith("/plan.md")) {
+    } else if (!file.includes("/changes/")) {
       expected.add("supersedes");
     }
     if (file.endsWith("/intent.md")) {
@@ -36,7 +36,12 @@ void test("all six generated forms retain their structure and links after fillin
       draft.diagnostics.some((d) => d.file === file),
       file,
     );
-    assert.match(raw, /^status: draft$/m);
+    assert.doesNotMatch(raw, /^execution:/m);
+    if (/\/(intent|spec)\.md$/.test(file)) {
+      assert.doesNotMatch(raw, /^status:/m);
+    } else {
+      assert.match(raw, /^status: draft$/m);
+    }
     assert.match(raw, /^# optional:/m);
     assert.match(raw, /<!-- optional:/);
     assert.match(raw, /^# guidance:/m, file);

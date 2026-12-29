@@ -1,6 +1,5 @@
 ---
 id: "{{change_id}}/intent"
-status: draft
 created: "{{date}}"
 updated: "{{date}}"
 # guidance: раскомментируйте нужные связи и подставьте существующие адреса.
@@ -13,9 +12,6 @@ updated: "{{date}}"
 # optional: adr — решения, прямо повлиявшие на документ.
 # adr:
 #   - adr-000001
-# optional: supersedes — если этот Intent заменяет другой Intent целиком.
-# supersedes:
-#   - change-000001/intent
 ---
 
 # {{title}}

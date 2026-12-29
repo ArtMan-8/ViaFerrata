@@ -1,6 +1,5 @@
 ---
 id: "change-000033/spec"
-status: approved
 srs:
   - srs-000001
   - srs-000002

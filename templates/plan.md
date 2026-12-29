@@ -1,7 +1,6 @@
 ---
 id: "{{change_id}}/plan"
 status: draft
-execution: not_started
 created: "{{date}}"
 updated: "{{date}}"
 # guidance: раскомментируйте нужные связи и подставьте существующие адреса.

@@ -1,6 +1,5 @@
 ---
 id: "change-000029/spec"
-status: approved
 created: "2026-12-17"
 updated: "2026-12-28"
 scope:

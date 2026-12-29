@@ -17,9 +17,9 @@ function* workingSpecs(index: Index) {
   for (const [change, bundle] of index.bundles) {
     const spec = bundle.get("spec");
     const plan = bundle.get("plan");
-    const state = plan?.metadata?.fields.execution;
-    if (spec && !spec.archived && !plan?.archived && state !== "cancelled") {
-      yield { spec, change, execution: typeof state === "string" ? state : "неизвестно" };
+    const state = plan?.metadata?.fields.status;
+    if (spec && !spec.archived && !plan?.archived) {
+      yield { spec, change, status: typeof state === "string" ? state : "неизвестно" };
     }
   }
 }
@@ -82,14 +82,14 @@ export function currentReport({ index, incoming, diagnostics }: ValidationResult
   }
 
   const rows = [];
-  for (const { spec, change, execution } of workingSpecs(index)) {
+  for (const { spec, change, status } of workingSpecs(index)) {
     for (const ref of spec.body?.references ?? []) {
       if (
         ref.operation &&
         (!target || (local ? ref.value === target : ref.value.startsWith(target + "/")))
       ) {
         rows.push(
-          `${ref.value} — ${change}/spec/${ref.owner} (${execution}) — ${ref.operation} — ${spec.file}`,
+          `${ref.value} — ${change}/spec/${ref.owner} (${status}) — ${ref.operation} — ${spec.file}`,
         );
       }
     }

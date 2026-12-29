@@ -27,11 +27,7 @@ void test("current selects approved requirements and incoming scenarios without 
   await write(root, "viaferrata.toml", 'profile = "lite"\ndocuments_root = "custom/docs"\n');
   const dir = path.join(root, "custom/docs/specs");
   await write(dir, "draft.md", srs("srs-000003", "### R-1: Черновик", "draft"));
-  await write(
-    root,
-    "custom/docs/archive/specs/old.md",
-    srs("srs-000004", "### R-1: Архив", "cancelled"),
-  );
+  await write(root, "custom/docs/archive/specs/old.md", srs("srs-000004", "### R-1: Архив"));
   assert.match(success(dir, "current").stdout, /Нет принятых SRS/);
   await write(
     dir,
@@ -102,7 +98,7 @@ void test("current selects approved requirements and incoming scenarios without 
 async function change(
   root: string,
   number: number,
-  execution: string,
+  status: string,
   blocks: string[],
   archive = false,
 ) {
@@ -128,8 +124,7 @@ async function change(
     source(
       name + "/plan",
       `# Экспорт\n\n## Steps\n\n### W-1: Проверка\n\nExecution: sequential\n\n- [x] P-1: Проверить\n  - Covers:\n${covers}\n`,
-      `execution: ${execution}\n`,
-    ).raw,
+    ).raw.replace("status: draft", "status: " + status),
   );
 }
 
@@ -142,7 +137,9 @@ for (const profile of ["lite", "strict"]) {
     const add = `add [${second}]`;
     const broken = `invalid [${first}]\n  - ${add}`;
     await change(root, 1, "in_progress", [modify, broken]);
-    await change(root, 2, "cancelled", [broken]);
+    await change(root, 2, "draft", [modify]);
+    await change(root, 5, "approved", [modify]);
+    await change(root, 6, "blocked", [modify]);
     await change(root, 3, "completed", [broken], true);
     await change(root, 4, "completed", [modify]);
     const before = await snapshot(root);
@@ -165,7 +162,17 @@ for (const profile of ["lite", "strict"]) {
         /change-000001[/\\]spec.md:\d+:\d+ E_REFERENCE_SYNTAX: \[changes-syntax\]/,
       );
       assert.match(stderr, /может быть неполным/);
-      assert.doesNotMatch(stdout + stderr, /change-00000[23]|W_DELTA_CONFLICT/);
+      for (const [number, state] of [
+        [2, "draft"],
+        [5, "approved"],
+        [6, "blocked"],
+      ]) {
+        assert.equal(
+          stdout.includes(`change-00000${number}/spec/R-1 (${state}) — modify`),
+          args[0] !== second,
+        );
+      }
+      assert.doesNotMatch(stdout + stderr, /change-000003|W_DELTA_CONFLICT/);
     }
     const invalid = run(["validate"], root);
     assert.equal(invalid.status, 1);

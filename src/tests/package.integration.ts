@@ -95,6 +95,13 @@ void test(
       for (const form of forms) {
         const relative = type === "change" ? path.join(id, form + ".md") : id + ".md";
         const draft = await fs.readFile(path.join(custom, "project/docs", dir, relative), "utf8");
+        assert.doesNotMatch(draft, /^execution:/m);
+        if (form === "intent" || form === "spec") {
+          assert.doesNotMatch(draft, /^status:/m);
+        } else {
+          assert.match(draft, /^status: draft$/m);
+        }
+
         if (form === "spec") {
           assert.doesNotMatch(draft, /\bscope\b|completion_checks|```yaml/i);
           assert.match(draft, /## Change Boundaries[\s\S]*## Definition of Done/);
@@ -194,9 +201,9 @@ void test(
         recursive: true,
       },
     );
-    // The installed CLI must index an archived, cancelled bundle and reserve its ID.
+    // The installed CLI must index an archived, completed bundle and reserve its ID.
     await edit(target, "viaferrata/changes/change-000001/plan.md", (text) =>
-      text.replace("execution: not_started", "execution: cancelled"),
+      text.replace("status: draft", "status: completed"),
     );
     await fs.mkdir(path.join(target, "viaferrata/archive/changes"), { recursive: true });
     await fs.rename(generated, path.join(target, "viaferrata/archive/changes/change-000001"));
@@ -289,14 +296,9 @@ void test(
       const id = "change-000042";
       const bundle = "viaferrata/changes/" + id + "/";
       const local = ".viaferrata/changes/" + id + "/";
-      for (const name of ["intent", "spec", "plan"]) {
-        await edit(projectRoot, bundle + name + ".md", (s) =>
-          s
-            .replace("status: draft", "status: approved")
-            .replace("execution: not_started", "execution: in_progress")
-            .replace("- [ ] P-1", "- [x] P-1"),
-        );
-      }
+      await edit(projectRoot, bundle + "plan.md", (s) =>
+        s.replace("status: draft", "status: in_progress").replace("- [ ] P-1", "- [x] P-1"),
+      );
       if (profile === "lite") {
         const removal = [
           "## Requirements",
@@ -307,7 +309,9 @@ void test(
           "  - remove [srs-000007/R-2]",
         ].join("\n");
         await edit(projectRoot, bundle + "spec.md", (s) =>
-          s.replace("status:", "srs:\n  - srs-000007\nstatus:").replace("## Requirements", removal),
+          s
+            .replace("created:", "srs:\n  - srs-000007\ncreated:")
+            .replace("## Requirements", removal),
         );
       }
       await write(

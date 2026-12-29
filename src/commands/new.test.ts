@@ -23,7 +23,9 @@ void test("new directly satisfies metadata expectations using packaged full temp
     assert.match(text, /created: "2026-11-12"\nupdated: "2026-11-12"/);
     assert(text.includes("# Задача \\*с Markdown\\*"));
     if (type === "plan") {
-      assert.match(text, /execution: not_started/);
+      assert.match(text, /^status: draft$/m);
+    } else {
+      assert.doesNotMatch(text, /^status:/m);
     }
   }
   // A change must stand on its own, even when no standalone documents exist.
@@ -124,11 +126,7 @@ void test("standalone allocation uses YAML identities and preserves old forms", 
   assert.match(run(["validate"], root).text, /W_FORM/);
   assert.equal((await createDraft(config, "srs", "Working")).id, "srs-000076");
   assert.equal(await fs.readFile(path.join(config.directories.specs, "custom.md"), "utf8"), old);
-  await write(
-    root,
-    "viaferrata/archive/specs/history.md",
-    old.replace("000075", "000084").replace("approved", "cancelled"),
-  );
+  await write(root, "viaferrata/archive/specs/history.md", old.replace("000075", "000084"));
   const before = await snapshot(config.documentsRoot);
   const result = await createDraft(config, "srs", "New");
   assert.equal(result.id, "srs-000085");
@@ -146,11 +144,7 @@ void test("standalone allocation uses YAML identities and preserves old forms", 
     await fs.readFile(path.join(config.directories.specs, "srs-000086.md"), "utf8"),
     old.replace("000075", "000004"),
   );
-  await write(
-    root,
-    "viaferrata/archive/specs/last.md",
-    old.replace("000075", "999999").replace("approved", "cancelled"),
-  );
+  await write(root, "viaferrata/archive/specs/last.md", old.replace("000075", "999999"));
   await assert.rejects(
     createDraft(config, "srs", "Full"),
     (e) => e instanceof CommandError && e.code === "E_ID_EXHAUSTED",

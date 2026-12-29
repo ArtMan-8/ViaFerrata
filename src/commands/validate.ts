@@ -30,7 +30,7 @@ function validateArchiveChanges(
   for (const [change, bundle] of index.bundles) {
     const files = filesByChange.get(change) ?? [];
     const archived = files.find((doc) => doc.archived);
-    const execution = bundle.get("plan")?.metadata?.fields.execution;
+    const status = bundle.get("plan")?.metadata?.fields.status;
     if (archived && files.some((doc) => !doc.archived)) {
       diagnostics.push(
         diagnostic(
@@ -41,12 +41,12 @@ function validateArchiveChanges(
       );
     }
 
-    if (archived && execution !== "completed" && execution !== "cancelled") {
+    if (archived && status !== "completed") {
       diagnostics.push(
         diagnostic(
           bundle.get("plan")?.file ?? archived.file,
           archiveRules.archiveChangeExecution,
-          `${change}: в архиве у Plan требуется execution completed или cancelled; проверьте состояние задачи.`,
+          `${change}: в архиве у Plan требуется status: completed. Проверьте состояние задачи.`,
         ),
       );
     }
@@ -149,17 +149,13 @@ export async function validateProject(config: Config): Promise<ValidationResult>
     diagnostics.push(...applicableDiagnostics(body.diagnostics, source.archived));
 
     if (source.archived && !metadata.identity.change) {
-      const allowed =
-        metadata.identity.type === "research"
-          ? ["completed", "cancelled", "superseded"]
-          : ["cancelled", "superseded"];
-
-      if (typeof metadata.fields.status !== "string" || !allowed.includes(metadata.fields.status)) {
+      const expected = metadata.identity.type === "research" ? "completed" : "approved";
+      if (metadata.fields.status !== expected) {
         diagnostics.push(
           diagnostic(
             source.file,
             archiveRules.archiveDocumentState,
-            "Архив требует допустимого конечного status; восстановите состояние или расположение.",
+            `В архиве для ${metadata.identity.type} требуется status: ${expected}. Проверьте состояние или расположение.`,
           ),
         );
       }

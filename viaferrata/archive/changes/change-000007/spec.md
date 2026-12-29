@@ -1,6 +1,5 @@
 ---
 id: "change-000007/spec"
-status: approved
 scope:
   - "docs/GLOSSARY.md"
   - "instructions/*"

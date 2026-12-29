@@ -33,10 +33,10 @@ export function validateReferences(
     }
 
     const collector = new SourceDiagnostics(doc);
-    const execution = doc.metadata.identity.change
-      ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.execution
+    const planStatus = doc.metadata.identity.change
+      ? index.bundles.get(doc.metadata.identity.change)?.get("plan")?.metadata?.fields.status
       : undefined;
-    const historical = doc.archived || execution === "completed" || execution === "cancelled";
+    const historical = doc.archived || planStatus === "completed";
     const futureSrs = new Set<string>();
     if (doc.metadata.identity.type === "spec") {
       const listed = new Set(
@@ -48,7 +48,7 @@ export function validateReferences(
         }
 
         const id = ref.value.split("/")[0];
-        if (ref.operation === "add" && (!historical || execution === "cancelled")) {
+        if (ref.operation === "add" && !historical) {
           futureSrs.add(id);
         }
 

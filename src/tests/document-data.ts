@@ -5,9 +5,10 @@ import { parseDocumentMetadata } from "../documents/metadata.ts";
 import type { DocumentSource, ParsedDocument } from "../documents/types.ts";
 
 export function source(id: string, body: string, extra = ""): DocumentSource {
+  const state = /\/(intent|spec)$/.test(id) ? "" : "status: draft\n";
   return Object.freeze({
     file: `${id}.md`,
-    raw: `---\nid: ${id}\nstatus: draft\ncreated: "2026-11-13"\nupdated: "2026-11-13"\n${extra}---\n${body}`,
+    raw: `---\nid: ${id}\n${state}created: "2026-11-13"\nupdated: "2026-11-13"\n${extra}---\n${body}`,
   });
 }
 

@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../config.ts";
-import { edit, project, run, runMocked, write } from "../tests/helpers.ts";
+import { edit, project, run, runMocked, snapshot, write } from "../tests/helpers.ts";
 import { completeChange } from "./complete.ts";
 
 void test("complete evaluates the working change, preserves rejected plans and supports retries", async (t) => {
@@ -41,13 +41,9 @@ void test("complete evaluates the working change, preserves rejected plans and s
     "base",
   );
   const base = git("rev-parse", "HEAD");
-  for (const name of ["intent", "spec", "plan"]) {
-    await edit(root, dir + name + ".md", (s) =>
-      s
-        .replace("status: draft", "status: approved")
-        .replace("execution: not_started", "execution: 'in_progress' # preserve"),
-    );
-  }
+  await edit(root, dir + "plan.md", (s) =>
+    s.replace("status: draft", "status: 'in_progress' # preserve"),
+  );
   const local = ".viaferrata/changes/" + change + "/";
   const conditionsFile = local + "conditions.yaml";
   await write(root, conditionsFile, "scope: [src/export.js]\ncompletion_checks: [test]\n");
@@ -152,7 +148,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
     const offline = () => assert.fail("unexpected network request");
     const fetch = sub.mock.method(globalThis, "fetch", offline);
     const connect = sub.mock.method(Socket.prototype, "connect", offline);
-    await write(root, intentPath, intent.replace("status:", "issue:\n  - PROJ-123\nstatus:"));
+    await write(root, intentPath, intent.replace("created:", "issue:\n  - PROJ-123\ncreated:"));
     const rejected = await runMocked(sub, ["complete", change], root);
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /E_REFERENCE_SYNTAX: \[external-url\]/);
@@ -162,7 +158,7 @@ void test("complete evaluates the working change, preserves rejected plans and s
     await write(
       root,
       intentPath,
-      intent.replace("status:", "issue:\n" + issue.repeat(2) + "status:"),
+      intent.replace("created:", "issue:\n" + issue.repeat(2) + "created:"),
     );
     for (const args of [["validate"], ["complete", change]]) {
       const { status, stderr } = await runMocked(sub, args, root);
@@ -471,10 +467,47 @@ void test("complete distinguishes an absent, incomplete and archived change", as
   const change = "change-000042";
   await assert.rejects(() => invoke(change), { code: "E_COMPLETION_BLOCKED" });
   await edit(config.root, "viaferrata/changes/" + change + "/plan.md", (s) =>
-    s.replace("not_started", "cancelled"),
+    s.replace("status: draft", "status: completed"),
   );
   const archive = path.join(config.documentsRoot, "archive", "changes");
   await fs.mkdir(archive, { recursive: true });
   await fs.rename(path.join(config.directories.changes, change), path.join(archive, change));
   await assert.rejects(() => invoke(change), { code: "E_COMPLETION_BLOCKED", message: /архивный/ });
+});
+
+void test("complete rejects mixed, missing or invalid status before writing or accepting a retry", async (t) => {
+  const root = await project(t);
+  const change = "change-000042";
+  const dir = "viaferrata/changes/" + change;
+  for (const [type, fields, code] of [
+    ["plan", "status: approved", "E_COMPLETION_BLOCKED"],
+    ["plan", "status: blocked", "E_COMPLETION_BLOCKED"],
+    ["plan", "", "E_FIELD"],
+    ["plan", "status: done", "E_FIELD"],
+    ["plan", "status: [completed]", "E_FIELD"],
+    ["plan", "status: [", "E_YAML"],
+    ["plan", "status: approved\nexecution: in_progress", "E_FIELD"],
+    ["plan", "status: completed\nexecution: completed", "E_FIELD"],
+    ["intent", "status: approved", "E_FIELD"],
+    ["spec", "status: null", "E_FIELD"],
+    ["spec", "execution: null", "E_FIELD"],
+  ]) {
+    const file = dir + "/" + type + ".md";
+    const original = await fs.readFile(path.join(root, file), "utf8");
+    const updated =
+      type === "plan"
+        ? original.replace("status: draft", fields)
+        : original.replace("created:", fields + "\ncreated:");
+    await write(root, file, updated);
+    const before = await snapshot(root);
+    const result = await runMocked(t, ["complete", change], root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(code), result.stderr);
+    if (type === "plan" && fields.includes("execution:")) {
+      assert.match(result.stderr, /plan\.md:4:12 W_FORM: \[state-fields\]/);
+      assert.match(result.stderr, /plan\.md:4:12 E_FIELD:/);
+    }
+    assert.deepEqual(await snapshot(root), before);
+    await write(root, file, original);
+  }
 });
