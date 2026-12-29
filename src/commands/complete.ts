@@ -387,18 +387,43 @@ export async function completeChange(
     const [id, local] = ref.value.split("/");
     const srs = project.index.documents.get(id);
     const active = approvedSrs(srs);
-    const removed = active
-      ? !active.locals.has(local)
-      : srs?.archived && srs.metadata?.fields.status === "approved" && srs.body?.locals.has(local);
-    if (ref.operation === "remove" ? !removed : !active?.locals.has(local)) {
-      throw new CommandError(
-        "E_COMPLETION_BLOCKED",
-        ref.operation === "remove"
-          ? `Проверьте снятие ${ref.value}. Сохраните действующую SRS или её последнюю редакцию в архиве.`
-          : `Для ${ref.operation} требуется ${ref.value} в действующей SRS.`,
-        spec.file,
-      );
+    if (ref.operation !== "remove") {
+      if (!active?.locals.has(local)) {
+        throw new CommandError(
+          "E_COMPLETION_BLOCKED",
+          `Для ${ref.operation} требуется ${ref.value} в действующей SRS.`,
+          spec.file,
+        );
+      }
+      continue;
     }
+
+    if (srs?.archived) {
+      // Only the archived removal target needs identity checks, not its historical dependencies.
+      const error = project.diagnostics.find(
+        (item) =>
+          item.file === srs.file && (item.code === "E_DUPLICATE_ID" || item.code === "E_LOCATION"),
+      );
+      if (error) {
+        throw CommandError.fromDiagnostic(error);
+      }
+
+      if (srs.metadata?.fields.status === "approved" && srs.body?.locals.has(local)) {
+        continue;
+      }
+    } else if (
+      active &&
+      !active.locals.has(local) &&
+      [...active.locals].some((key) => key.startsWith("R-"))
+    ) {
+      continue;
+    }
+
+    throw new CommandError(
+      "E_COMPLETION_BLOCKED",
+      `Проверьте снятие ${ref.value}. При снятии последнего требования сохраните в архиве утверждённую SRS с этим требованием.`,
+      spec.file,
+    );
   }
 
   if (!plan.body?.locals.size || ![...plan.body.locals].some((id) => id.startsWith("P-"))) {
@@ -420,7 +445,7 @@ export async function completeChange(
     await readChangeInput(config.root, change, "checks"),
     checks,
     intent,
-    config.enabledRules.has("verification-coverage"),
+    config.enabledRules.has(coverageRules.verificationCoverage.id),
   );
 
   await writeCompleted(plan);
